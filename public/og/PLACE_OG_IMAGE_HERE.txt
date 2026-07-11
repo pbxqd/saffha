@@ -1,0 +1,7 @@
+Place the Beit Nhar social share image here:
+
+  beit-nhar.jpg    exactly 1200 x 630, optimized JPG (< 300 KB)
+
+This is the image WhatsApp / Twitter / Facebook show when the link
+https://saffha.com/beit-nhar/ is shared. Until it exists, shares will have
+no preview image (text preview still works).

@@ -32,6 +32,15 @@ const ICONS = {
   location: stroke(`<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>`),
   palm: stroke(`<path d="M12.5 9.5c-1 3.5-1.3 7.5-1 12"/><path d="M12.5 9.5C11 7 8.5 6 5.5 6.8c1.6-2.8 4.6-3.6 7-2.1"/><path d="M12.5 9.5C13 6.6 15.2 4.8 18.4 5c-2-2.3-5-2.4-6.9-.4"/><path d="M12.5 9.5c2.6-1.2 5.4-.6 7.3 1.6-2.9.7-5.5 0-7.3-1.6z"/><path d="M12.5 9.5c-2.7-1-5.3-.3-7 1.9 2.8.6 5.3-.1 7-1.9z"/>`),
   chevron: stroke(`<path d="m9 5 7 7-7 7"/>`),
+  chevronR: stroke(`<path d="m15 5-7 7 7 7"/>`),
+  star: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 2 2.9 6.26L22 9.27l-5 4.87L18.18 22 12 18.56 5.82 22 7 14.14l-5-4.87 7.1-1.01L12 2z"/></svg>`,
+  check: stroke(`<path d="m5 12.5 4.5 4.5L19 6"/>`),
+  pin: stroke(`<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>`),
+  bell: stroke(`<path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6z"/><path d="M10.5 20a1.8 1.8 0 0 0 3 0"/>`),
+  doc: stroke(`<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>`),
+  bed: stroke(`<path d="M3 8v11M3 12h18a0 0 0 0 1 0 0v7M21 19v-4a3 3 0 0 0-3-3H8"/><path d="M7 12V9.5A1.5 1.5 0 0 1 8.5 8H12v4"/>`),
+  calendar: stroke(`<rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M3 9h18M8 2.5v4M16 2.5v4"/><path d="m9 14.5 2 2 4-4"/>`),
+  play: stroke(`<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z" fill="currentColor" stroke="none"/>`),
 };
 
 const FONT = `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">`;
@@ -46,7 +55,7 @@ export function renderClientPage(c) {
     .map((l) => {
       const external = /^https?:/.test(l.url);
       return `
-      <a class="row" href="${esc(l.url)}"${external ? ` target="_blank" rel="noopener"` : ""}>
+      <a class="row" href="${esc(l.url)}"${external ? ` target="_blank" rel="noopener noreferrer"` : ""}>
         <span class="row-ic">${ICONS[l.icon] || ICONS.map}</span>
         <span class="row-label">${esc(l.label)}</span>
         <span class="row-ar" lang="ar" dir="rtl">${esc(l.labelAr)}</span>
@@ -84,13 +93,14 @@ export function renderClientPage(c) {
 ${c.og?.url ? `<meta property="og:url" content="${esc(c.og.url)}">` : ""}
 ${c.og?.image ? `<meta property="og:image" content="${esc(c.og.image)}">` : ""}
 <meta name="twitter:card" content="summary_large_image">
+${c.og?.url ? `<link rel="canonical" href="${esc(c.og.url)}">` : ""}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 ${FONT}
 <style>
 :root{
   --bg:${t.bg || "#faf7f2"};
   --ink:${t.ink || "#26221b"};
-  --muted:#8b8172;
+  --muted:#7a7061;
   --accent:${t.accent || "#96613a"};
   --line:#e6dfd2;
   --surface:#fffdf9;
@@ -207,7 +217,7 @@ footer .lines{margin-top:5px;font-size:12.5px}
     <span>Photos coming soon · <span lang="ar" dir="rtl">الصور قريباً</span></span>
   </figure>
 
-  <a class="cta" id="main-cta" href="${esc(waHref)}" target="_blank" rel="noopener">
+  <a class="cta" id="main-cta" href="${esc(waHref)}" target="_blank" rel="noopener noreferrer">
     ${ICONS.whatsapp} Book on WhatsApp <i lang="ar" dir="rtl">· احجز عبر الواتساب</i>
   </a>
   ${c.replyNote ? `<p class="reply-note">${esc(c.replyNote)} · <span lang="ar" dir="rtl">${esc(c.replyNoteAr)}</span></p>` : ""}
@@ -217,32 +227,412 @@ footer .lines{margin-top:5px;font-size:12.5px}
   <section class="info">${infoItems}</section>
 
   <footer>
-    <p class="powered">Powered by <a href="https://saffha.com" target="_blank" rel="noopener">Saffha</a></p>
+    <p class="powered">Powered by <a href="https://saffha.com" target="_blank" rel="noopener noreferrer">Saffha</a></p>
     <p class="lines">One page for every business · <span lang="ar" dir="rtl">صفحة واحدة تجمع كل روابط عملك</span></p>
   </footer>
 </div>
 
 <div class="bar" id="sticky-bar" aria-hidden="true">
   <div class="bar-inner">
-    <a class="cta" href="${esc(waHref)}" target="_blank" rel="noopener">
+    <a class="cta" href="${esc(waHref)}" target="_blank" rel="noopener noreferrer">
       ${ICONS.whatsapp} Book on WhatsApp <i lang="ar" dir="rtl">· احجز الآن</i>
     </a>
   </div>
 </div>
 
-<script>
-(function () {
-  var cta = document.getElementById("main-cta");
-  var bar = document.getElementById("sticky-bar");
-  if (!cta || !bar || !("IntersectionObserver" in window)) return;
-  new IntersectionObserver(function (entries) {
-    var e = entries[0];
-    var passed = !e.isIntersecting && e.boundingClientRect.top < 0;
-    bar.classList.toggle("show", passed);
-    bar.setAttribute("aria-hidden", String(!passed));
-  }, { threshold: 0 }).observe(cta);
-})();
-</script>
+<script src="/app.js" defer></script>
+</body>
+</html>`;
+}
+
+/* ---------- hospitality page (Arabic-first, RTL) ---------- */
+
+export function renderHospitalityPage(c) {
+  const t = c.theme || {};
+  const waHref = `https://wa.me/${c.whatsapp}?text=${encodeURIComponent(c.whatsappMessage || "")}`;
+
+  const hrefFor = (l) => {
+    if (l.anchor) return l.anchor;
+    switch (l.type) {
+      case "whatsapp": return waHref;
+      case "map": return c.mapUrl || "#";
+      case "tour": return c.tourUrl || "#";
+      case "phone": return `tel:${c.phone || ""}`;
+      case "instagram": return c.instagramUrl || c.instagram || "#";
+      case "booking": return c.bookingUrl || "#";
+      case "almasara": return c.almasaraUrl || "#";
+      default: return l.url || "#";
+    }
+  };
+
+  // Action tiles. First item with primary:true becomes the full-width dominant
+  // tile and carries id="main-cta" (watched by /app.js for the sticky bar).
+  let primaryUsed = false;
+  const tiles = (c.quickLinks || [])
+    .map((l) => {
+      const href = hrefFor(l);
+      const external = /^https?:/.test(href);
+      const isPrimary = l.primary && !primaryUsed;
+      if (isPrimary) primaryUsed = true;
+      const cls = ["tile", `acc-${l.accent || "neutral"}`, isPrimary ? "tile-wide tile-primary" : ""]
+        .filter(Boolean)
+        .join(" ");
+      return `
+        <a class="${cls}"${isPrimary ? ` id="main-cta"` : ""} href="${esc(href)}"${external ? ` target="_blank" rel="noopener noreferrer"` : ""}>
+          <span class="tile-ic">${ICONS[l.icon] || ICONS.map}</span>
+          <span class="tile-body">
+            <b class="tile-label">${esc(l.label)}</b>
+            ${l.help ? `<span class="tile-help">${esc(l.help)}</span>` : ""}
+          </span>
+          <span class="tile-chev">${ICONS.chevronR}</span>
+        </a>`;
+    })
+    .join("");
+
+  const trust = (c.trust || [])
+    .map((x) => `<div class="trust-card"><b>${esc(x.value)}</b><span>${esc(x.label)}</span></div>`)
+    .join("");
+
+  const sections = (c.sections || [])
+    .map(
+      (s) => `
+      <article class="feat">
+        <div class="feat-img tone-${esc(s.tone || "warm")}" style="background-image:url('${esc(s.image)}')" role="img" aria-label="${esc(s.title)}"></div>
+        <h3>${esc(s.title)}</h3>
+        <p>${esc(s.text)}</p>
+      </article>`
+    )
+    .join("");
+
+  const facilities = (c.facilities || [])
+    .map((f) => `<li>${ICONS.check}<span>${esc(f)}</span></li>`)
+    .join("");
+
+  const rooms = (c.rooms || [])
+    .map((r) => `<li><span class="dot"></span>${esc(r)}</li>`)
+    .join("");
+
+  const highlights = (c.highlights || [])
+    .map((h) => `<li>${ICONS.check}<span>${esc(h)}</span></li>`)
+    .join("");
+
+  const condRows = (arr) =>
+    (arr || [])
+      .map((x) => `<div class="cond"><span class="cond-l">${esc(x.label)}</span><span class="cond-v">${esc(x.value)}</span></div>`)
+      .join("");
+  const pricesTimes = condRows(c.pricesTimes);
+  const conditions = condRows(c.conditions);
+
+  const r = c.ratings || {};
+  const og = c.og || {};
+
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>${esc(og.title || c.name)}</title>
+<meta name="description" content="${esc(og.description || c.positioning || "")}">
+<meta name="theme-color" content="${esc(t.bg || "#faf7f2")}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Saffha">
+<meta property="og:title" content="${esc(og.title || c.name)}">
+<meta property="og:description" content="${esc(og.description || c.positioning || "")}">
+${og.url ? `<meta property="og:url" content="${esc(og.url)}">` : ""}
+${og.image ? `<meta property="og:image" content="${esc(og.image)}">` : ""}
+${og.locale ? `<meta property="og:locale" content="${esc(og.locale)}">` : ""}
+<meta name="twitter:card" content="summary_large_image">
+${og.url ? `<link rel="canonical" href="${esc(og.url)}">` : ""}
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+${FONT}
+<style>
+:root{
+  --bg:${t.bg || "#faf7f2"};
+  --ink:${t.ink || "#26221b"};
+  --muted:#7a7061;
+  --accent:${t.accent || "#96613a"};
+  --line:#e6dfd2;
+  --surface:#fffdf9;
+  --wa:#1daa61;
+  --radius:16px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+body{
+  font-family:"Tajawal",system-ui,-apple-system,"Segoe UI",sans-serif;
+  background:#ece5d8;color:var(--ink);line-height:1.7;
+  animation:appear .35s ease both;
+}
+@keyframes appear{from{opacity:0}}
+section[id]{scroll-margin-top:16px}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  body{animation:none}
+  .bar,.tile{transition:none}
+  .tile:hover,.tile:active{transform:none}
+}
+a{text-decoration:none;color:inherit;-webkit-tap-highlight-color:transparent}
+.page{
+  max-width:460px;margin:0 auto;background:var(--bg);min-height:100dvh;
+  padding-bottom:calc(env(safe-area-inset-bottom) + 88px);
+}
+section{padding:0 20px}
+.sec-head{display:flex;align-items:center;gap:9px;margin:34px 0 14px}
+.sec-head h2{font-size:19px;font-weight:700}
+.sec-head::after{content:"";flex:1;height:1px;background:var(--line)}
+/* ---------- hero ---------- */
+.hero{
+  position:relative;min-height:70vh;max-height:600px;
+  display:flex;flex-direction:column;justify-content:flex-end;
+  padding:calc(env(safe-area-inset-top) + 20px) 20px 22px;
+  background:linear-gradient(to top,rgba(18,26,30,.82),rgba(18,26,30,.15) 55%,rgba(18,26,30,.28)),#2f4a54;
+  background-image:linear-gradient(to top,rgba(18,26,30,.82),rgba(18,26,30,.15) 55%,rgba(18,26,30,.28)),url('${esc(c.hero?.image || "")}');
+  background-size:cover;background-position:center;color:#fff;
+}
+.hero h1{font-size:29px;font-weight:700;line-height:1.3}
+.hero .htag{font-size:16px;font-weight:500;color:#f0e6d6;margin-top:4px}
+.hero .hloc{display:flex;align-items:center;gap:6px;font-size:13.5px;color:#e2dccf;margin-top:10px;opacity:.95}
+.hero .hloc svg{width:15px;height:15px;flex:none}
+.hero-rate{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.hero-rate .pill{
+  display:inline-flex;align-items:center;gap:6px;
+  background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.22);
+  border-radius:999px;padding:6px 12px;font-size:13px;font-weight:500;
+  -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);
+}
+.hero-rate .pill b{font-weight:700}
+.hero-rate .pill svg{width:13px;height:13px;color:var(--accent);filter:brightness(1.6)}
+/* ---------- primary CTA ---------- */
+.cta{
+  display:flex;align-items:center;justify-content:center;gap:10px;
+  padding:16px;background:var(--wa);color:#fff;border-radius:12px;
+  font-size:16.5px;font-weight:700;
+}
+.cta:active{background:#189655}
+.cta svg{width:22px;height:22px;flex:none}
+/* ---------- action tiles ---------- */
+.tiles{
+  display:grid;grid-template-columns:1fr 1fr;gap:12px;
+  padding:20px 20px 0;
+}
+.tile{
+  position:relative;display:flex;align-items:center;gap:11px;
+  min-height:76px;padding:13px 14px;
+  background:var(--surface);border:1px solid var(--line);border-radius:16px;
+  overflow:hidden;
+  transition:transform .16s ease, box-shadow .16s ease, border-color .16s ease;
+}
+.tile::before{
+  content:"";position:absolute;inset-block-start:0;inset-inline:0;height:3px;
+  background:var(--tile);opacity:.9;
+}
+.tile:hover{transform:translateY(-2px);box-shadow:0 8px 20px rgba(30,40,35,.10);border-color:var(--tile)}
+.tile:active{transform:scale(.98)}
+.tile-ic{
+  flex:none;width:42px;height:42px;border-radius:12px;display:grid;place-items:center;
+  background:var(--tint);color:var(--tile);
+}
+.tile-ic svg{width:22px;height:22px}
+.tile-body{flex:1;min-width:0;display:flex;flex-direction:column}
+.tile-label{font-size:15px;font-weight:700;line-height:1.35}
+.tile-help{font-size:12px;font-weight:400;color:var(--muted);line-height:1.4;margin-top:1px}
+.tile-chev{flex:none;color:#c9c0af;align-self:center}
+.tile-chev svg{width:15px;height:15px}
+/* full-width primary (WhatsApp) */
+.tile-wide{grid-column:1 / -1}
+.tile-primary{
+  min-height:72px;background:var(--wa);border-color:var(--wa);color:#fff;
+}
+.tile-primary::before{display:none}
+.tile-primary .tile-ic{background:rgba(255,255,255,.18);color:#fff}
+.tile-primary .tile-help{color:rgba(255,255,255,.9)}
+.tile-primary .tile-chev{color:rgba(255,255,255,.85)}
+.tile-primary:hover{box-shadow:0 10px 24px rgba(31,170,89,.28);border-color:var(--wa)}
+.tile-primary:active{background:#189655}
+/* per-tile accent identities (subtle: icon chip + top strip + hover border) */
+.acc-wa     {--tile:#1daa61;--tint:#e4f4ea}
+.acc-gold   {--tile:#b98a34;--tint:#f5ecd7}
+.acc-teal   {--tile:#1f8a99;--tint:#e0eef0}
+.acc-map    {--tile:#c05a3c;--tint:#f6e5dd}
+.acc-neutral{--tile:#96613a;--tint:#f1e7db}
+.acc-slate  {--tile:#5c6672;--tint:#e9ebee}
+.acc-navy   {--tile:#2a4a86;--tint:#e3e8f2}
+.acc-sand   {--tile:#a86f34;--tint:#f3e8d6}
+.acc-pink   {--tile:#b5518f;--tint:#f6e3ef}
+/* ---------- 360 tour card ---------- */
+.tour-card{background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden;margin-top:4px}
+.tour-preview{
+  position:relative;aspect-ratio:16/9;background-color:#1f6b74;
+  background-size:cover;background-position:center;background-repeat:no-repeat;
+  display:grid;place-items:center;
+}
+.tour-preview::after{content:"";position:absolute;inset:0;background:rgba(15,30,34,.28)}
+.tour-play{
+  position:relative;z-index:1;width:60px;height:60px;border-radius:50%;
+  display:grid;place-items:center;color:#fff;
+  background:rgba(20,35,40,.45);border:1.5px solid rgba(255,255,255,.85);
+  -webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);
+}
+.tour-play svg{width:30px;height:30px}
+.tour-body{padding:16px 16px 18px}
+.tour-body p{font-size:14.5px;color:var(--muted)}
+.tour-body .cta{margin-top:13px;background:#1f8a99}
+.tour-body .cta:active{background:#186f7b}
+/* ---------- trust ---------- */
+.trust{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin-top:26px}
+.trust-card{
+  background:var(--surface);border:1px solid var(--line);border-radius:13px;
+  padding:13px 6px;text-align:center;
+}
+.trust-card b{display:block;font-size:19px;font-weight:700;color:var(--accent)}
+.trust-card span{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;line-height:1.35}
+/* ---------- about ---------- */
+.about p{font-size:15px;color:#3a352c}
+/* ---------- feature sections ---------- */
+.feat{margin-top:22px}
+.feat-img{
+  aspect-ratio:16/10;border-radius:var(--radius);border:1px solid var(--line);
+  background-size:cover;background-position:center;background-repeat:no-repeat;
+}
+.tone-sea{background-color:#c6d2d3}
+.tone-warm{background-color:#e6d9c3}
+.tone-green{background-color:#ccd4c1}
+.feat h3{font-size:16.5px;font-weight:700;margin-top:12px}
+.feat p{font-size:14.5px;color:var(--muted);margin-top:3px}
+/* ---------- facilities ---------- */
+.facilities{list-style:none;display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.facilities li{
+  display:inline-flex;align-items:center;gap:6px;
+  background:var(--surface);border:1px solid var(--line);border-radius:999px;
+  padding:8px 13px;font-size:13.5px;font-weight:500;
+}
+.facilities svg{width:15px;height:15px;color:var(--accent);flex:none}
+/* ---------- rooms ---------- */
+.rooms{
+  list-style:none;background:var(--surface);border:1px solid var(--line);
+  border-radius:14px;overflow:hidden;
+}
+.rooms li{display:flex;align-items:center;gap:11px;padding:14px 16px;font-size:15px;font-weight:500}
+.rooms li + li{border-top:1px solid var(--line)}
+.rooms .dot{width:7px;height:7px;border-radius:2px;background:var(--accent);flex:none}
+/* ---------- highlights ---------- */
+.highlights{list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:4px}
+.highlights li{
+  display:flex;align-items:center;gap:8px;
+  background:var(--surface);border:1px solid var(--line);border-radius:12px;
+  padding:11px 12px;font-size:13.5px;font-weight:500;
+}
+.highlights svg{width:15px;height:15px;color:var(--accent);flex:none}
+/* ---------- panel (tour / prices / location) ---------- */
+.panel{
+  background:var(--surface);border:1px solid var(--line);border-radius:14px;
+  padding:18px;margin-top:4px;
+}
+.panel h3{font-size:16.5px;font-weight:700}
+.panel p{font-size:14.5px;color:var(--muted);margin-top:5px}
+.panel .cta{margin-top:14px}
+.cond{display:flex;justify-content:space-between;gap:12px;padding:11px 0;font-size:14px}
+.cond + .cond{border-top:1px solid var(--line)}
+.cond-l{color:var(--muted);flex:none}
+.cond-v{font-weight:500;text-align:left}
+/* ---------- footer ---------- */
+footer{margin-top:36px;padding:24px 20px calc(env(safe-area-inset-bottom) + 8px);text-align:center;border-top:1px dashed rgba(20,65,58,.18)}
+footer .powered{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+footer .powered a{font-weight:700;color:var(--accent)}
+footer .lines{margin-top:5px;font-size:13px;color:var(--muted)}
+/* ---------- sticky bar ---------- */
+.bar{
+  position:fixed;left:0;right:0;bottom:0;z-index:20;max-width:460px;margin:0 auto;
+  background:var(--bg);border-top:1px solid var(--line);
+  transform:translateY(120%);transition:transform .25s ease;
+}
+.bar.show{transform:translateY(0)}
+.bar-inner{padding:10px 20px calc(env(safe-area-inset-bottom) + 10px)}
+.bar .cta{padding:14px;font-size:15.5px}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="hero">
+    <h1>${esc(c.name)}</h1>
+    <p class="htag">${esc(c.heroTagline || "")}</p>
+    <p class="hloc">${ICONS.pin} ${esc(c.location || "")}</p>
+    <div class="hero-rate">
+      <span class="pill">${ICONS.star} <b>${esc(r.score || "")}</b> ${esc(r.scoreLabel || "")}</span>
+      <span class="pill">${esc(r.locationLabel || "")} <b>${esc(r.location || "")}</b></span>
+    </div>
+  </header>
+
+  <nav class="tiles" aria-label="روابط سريعة">${tiles}</nav>
+
+  <section class="trust-wrap"><div class="trust">${trust}</div></section>
+
+  <section>
+    <div class="sec-head"><h2>عن المكان</h2></div>
+    <div class="about"><p>${esc(c.about || "")}</p></div>
+  </section>
+
+  <section>${sections}</section>
+
+  <section id="facilities">
+    <div class="sec-head"><h2>المرافق والخدمات</h2></div>
+    <ul class="facilities">${facilities}</ul>
+  </section>
+
+  <section id="rooms">
+    <div class="sec-head"><h2>أنواع الغرف</h2></div>
+    <ul class="rooms">${rooms}</ul>
+  </section>
+
+  <section>
+    <div class="sec-head"><h2>أبرز ما أعجب الضيوف</h2></div>
+    <ul class="highlights">${highlights}</ul>
+  </section>
+
+  <section id="tour-360">
+    <div class="sec-head"><h2>${esc(c.tour?.title || "شاهد المكان بجولة 360")}</h2></div>
+    <div class="tour-card">
+      <div class="tour-preview" style="background-image:url('${esc(c.tour?.preview || "")}')" role="img" aria-label="معاينة جولة 360">
+        <span class="tour-play">${ICONS.play}</span>
+      </div>
+      <div class="tour-body">
+        <p>${esc(c.tour?.text || "")}</p>
+        <a class="cta" href="${esc(c.tour?.url || "#")}" target="_blank" rel="noopener noreferrer">${ICONS.tour} ${esc(c.tour?.button || "فتح جولة 360")}</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="prices-times">
+    <div class="sec-head"><h2>الأسعار والتواقيت</h2></div>
+    <div class="panel">${pricesTimes}</div>
+  </section>
+
+  <section id="conditions">
+    <div class="sec-head"><h2>الشروط</h2></div>
+    <div class="panel">${conditions}</div>
+  </section>
+
+  <section>
+    <div class="sec-head"><h2>الموقع</h2></div>
+    <div class="panel">
+      <p>${esc(c.location || "")} — قريب من شاطئ سوهار والخدمات.</p>
+      <a class="cta" href="${esc(c.mapUrl || "#")}" target="_blank" rel="noopener noreferrer">${ICONS.map} افتح الموقع على الخريطة</a>
+    </div>
+  </section>
+
+  <footer>
+    <p class="powered">Powered by <a href="https://saffha.com" target="_blank" rel="noopener noreferrer">Saffha</a></p>
+    <p class="lines">صفحة واحدة تجمع كل روابط عملك</p>
+  </footer>
+</div>
+
+<div class="bar" id="sticky-bar" aria-hidden="true">
+  <div class="bar-inner">
+    <a class="cta" href="${esc(waHref)}" target="_blank" rel="noopener noreferrer">${ICONS.whatsapp} احجز عبر واتساب</a>
+  </div>
+</div>
+
+<script src="/app.js" defer></script>
 </body>
 </html>`;
 }
@@ -254,8 +644,8 @@ export function renderIndex(clients) {
     .map(
       (c) => `
     <a class="row" href="/${esc(c.slug)}/">
-      <span class="tx"><b>${esc(c.name)}</b><i lang="ar" dir="rtl">${esc(c.nameAr)}</i></span>
-      <span class="city">${esc(c.city)}</span>
+      <span class="tx"><b>${esc(c.name)}</b><i>${esc(c.nameAr || c.nameEn || "")}</i></span>
+      <span class="city">${esc(c.city || "")}</span>
     </a>`
     )
     .join("");
@@ -268,10 +658,11 @@ export function renderIndex(clients) {
 <title>Saffha — one page for every business | صفحة</title>
 <meta name="description" content="Saffha — one professional page for all your important business links. صفحة واحدة تجمع كل روابط عملك.">
 <meta name="theme-color" content="#faf7f2">
+<link rel="canonical" href="https://saffha.com/">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 ${FONT}
 <style>
-:root{--bg:#faf7f2;--ink:#26221b;--muted:#8b8172;--accent:#96613a;--line:#e6dfd2;--surface:#fffdf9}
+:root{--bg:#faf7f2;--ink:#26221b;--muted:#7a7061;--accent:#96613a;--line:#e6dfd2;--surface:#fffdf9}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:"Tajawal",system-ui,sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
 .wrap{max-width:440px;margin:0 auto;padding:64px 22px 48px}

@@ -1,0 +1,4 @@
+Contact: mailto:security@saffha.com
+Preferred-Languages: ar, en
+Canonical: https://saffha.com/.well-known/security.txt
+Expires: 2027-07-11T00:00:00.000Z

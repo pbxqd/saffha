@@ -1,0 +1,11 @@
+# Cloudflare Pages redirects.
+# Docs: https://developers.cloudflare.com/pages/configuration/redirects/
+#
+# Cloudflare Pages already serves /al-reem-chalet/ from
+# /al-reem-chalet/index.html and normalises trailing slashes automatically,
+# so no rules are needed for the current routes.
+#
+# Intentionally left with no active rules — a blind catch-all (e.g. /* -> /)
+# would break the static per-client pages. Add specific rules here only when
+# a real redirect is needed, e.g.:
+#   /old-slug/*  /new-slug/:splat  301

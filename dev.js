@@ -18,6 +18,7 @@ const MIME = {
   ".css": "text/css",
   ".js": "text/javascript",
   ".json": "application/json",
+  ".xml": "application/xml",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -66,7 +67,7 @@ http
       res.end("Not found");
     }
   })
-  .listen(PORT, () => {
+  .listen(PORT,"0.0.0.0", () => {
     console.log(`\nSaffha dev server → http://localhost:${PORT}`);
     console.log(`Al Reem Chalet    → http://localhost:${PORT}/al-reem-chalet/\n`);
   });
