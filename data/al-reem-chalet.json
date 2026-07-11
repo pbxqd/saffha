@@ -1,0 +1,69 @@
+{
+  "slug": "al-reem-chalet",
+  "name": "Al Reem Chalet",
+  "nameAr": "شاليه الريم",
+  "tagline": "Private family chalet in Sohar",
+  "taglineAr": "شاليه عائلي خاص في صحار",
+  "description": "Book your stay, view the location, and get in touch — all from one page.",
+  "descriptionAr": "احجز إقامتك وشاهد الموقع وتواصل معنا من صفحة واحدة.",
+  "city": "Sohar, Oman",
+  "cityAr": "صحار، عُمان",
+  "whatsapp": "96891234567",
+  "whatsappMessage": "مرحباً، أرغب بالاستفسار عن حجز شاليه الريم.",
+  "phone": "+96891234567",
+  "replyNote": "Usually replies within minutes",
+  "replyNoteAr": "عادةً يتم الرد خلال دقائق",
+  "theme": {
+    "bg": "#faf7f2",
+    "ink": "#26221b",
+    "accent": "#96613a"
+  },
+  "features": [
+    { "icon": "pool",     "label": "Pool",     "labelAr": "مسبح" },
+    { "icon": "family",   "label": "Family",   "labelAr": "عائلي" },
+    { "icon": "parking",  "label": "Parking",  "labelAr": "مواقف" },
+    { "icon": "location", "label": "Easy to find", "labelAr": "موقع سهل" }
+  ],
+  "links": [
+    {
+      "icon": "map",
+      "label": "View location",
+      "labelAr": "الموقع على الخريطة",
+      "url": "https://maps.google.com/?q=Al+Reem+Chalet+Sohar+Oman"
+    },
+    {
+      "icon": "instagram",
+      "label": "Instagram",
+      "labelAr": "انستغرام",
+      "url": "https://instagram.com/alreem.chalet"
+    },
+    {
+      "icon": "tour",
+      "label": "360° virtual tour",
+      "labelAr": "جولة افتراضية",
+      "url": "#"
+    },
+    {
+      "icon": "tag",
+      "label": "Prices and offers",
+      "labelAr": "الأسعار والعروض",
+      "url": "https://wa.me/96891234567?text=%D9%85%D8%B1%D8%AD%D8%A8%D8%A7%D9%8B%D8%8C%20%D8%A3%D8%B1%D8%BA%D8%A8%20%D8%A8%D9%85%D8%B9%D8%B1%D9%81%D8%A9%20%D8%A7%D9%84%D8%A3%D8%B3%D8%B9%D8%A7%D8%B1%20%D9%88%D8%A7%D9%84%D8%B9%D8%B1%D9%88%D8%B6."
+    },
+    {
+      "icon": "gallery",
+      "label": "Photos",
+      "labelAr": "الصور",
+      "url": "#gallery"
+    },
+    {
+      "icon": "phone",
+      "label": "Call",
+      "labelAr": "اتصل بنا",
+      "url": "tel:+96891234567"
+    }
+  ],
+  "og": {
+    "url": "https://saffha.com/al-reem-chalet/",
+    "image": "https://saffha.com/al-reem-chalet/og.jpg"
+  }
+}

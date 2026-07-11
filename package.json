@@ -1,0 +1,11 @@
+{
+  "name": "saffha",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Saffha — one professional page for all important business links.",
+  "scripts": {
+    "dev": "node dev.js",
+    "build": "node build.js"
+  }
+}
