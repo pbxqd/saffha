@@ -28,18 +28,6 @@ export async function build() {
   for (const file of files) {
     const client = JSON.parse(await readFile(path.join(DATA, file), "utf8"));
     if (!client.slug) throw new Error(`${file} is missing a "slug"`);
-    // Only emit a tile <img> logo when the asset actually exists (accept .svg or
-    // .png); otherwise drop it so the renderer keeps the inline SVG — never a
-    // broken image.
-    for (const l of client.quickLinks || []) {
-      if (!l.img) continue;
-      const base = l.img.replace(/\.(svg|png|webp)$/i, "");
-      const found = [l.img, base + ".webp", base + ".png", base + ".svg"].find((rel) =>
-        existsSync(path.join(PUBLIC, rel.replace(/^\/+/, "")))
-      );
-      if (found) l.img = found;
-      else delete l.img;
-    }
     clients.push(client);
     const dir = path.join(DIST, client.slug);
     await mkdir(dir, { recursive: true });
