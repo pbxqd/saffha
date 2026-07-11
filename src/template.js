@@ -279,7 +279,7 @@ export function renderHospitalityPage(c) {
         .join(" ");
       return `
         <a class="${cls}"${isPrimary ? ` id="main-cta"` : ""} href="${esc(href)}"${external ? ` target="_blank" rel="noopener noreferrer"` : ""}>
-          <span class="tile-ic">${ICONS[l.icon] || ICONS.map}</span>
+          <span class="tile-ic">${l.img ? `<img class="tile-logo" src="${esc(l.img)}" alt="" width="26" height="26" loading="lazy" decoding="async">` : ICONS[l.icon] || ICONS.map}</span>
           <span class="tile-body">
             <b class="tile-label">${esc(l.label)}</b>
             ${l.help ? `<span class="tile-help">${esc(l.help)}</span>` : ""}
@@ -293,15 +293,19 @@ export function renderHospitalityPage(c) {
     .map((x) => `<div class="trust-card"><b>${esc(x.value)}</b><span>${esc(x.label)}</span></div>`)
     .join("");
 
+  // The hero photo lives in the top hero only. If a lower section points at the
+  // same image, render it as a clean placeholder tone instead of duplicating it.
+  const heroImg = c.hero?.image || "";
   const sections = (c.sections || [])
-    .map(
-      (s) => `
+    .map((s) => {
+      const usePhoto = s.image && s.image !== heroImg;
+      return `
       <article class="feat">
-        <div class="feat-img tone-${esc(s.tone || "warm")}" style="background-image:url('${esc(s.image)}')" role="img" aria-label="${esc(s.title)}"></div>
+        <div class="feat-img tone-${esc(s.tone || "warm")}"${usePhoto ? ` style="background-image:url('${esc(s.image)}')"` : ""} role="img" aria-label="${esc(s.title)}"></div>
         <h3>${esc(s.title)}</h3>
         <p>${esc(s.text)}</p>
-      </article>`
-    )
+      </article>`;
+    })
     .join("");
 
   const facilities = (c.facilities || [])
@@ -325,6 +329,14 @@ export function renderHospitalityPage(c) {
 
   const r = c.ratings || {};
   const og = c.og || {};
+
+  // 360 tour: card + button link. If no URL, the card is a non-link (no dead "#").
+  const tourUrl = c.tour?.url || c.tourUrl || "";
+  const tourExternal = /^https?:/.test(tourUrl);
+  const tourLinkAttrs = tourUrl
+    ? ` href="${esc(tourUrl)}"${tourExternal ? ` target="_blank" rel="noopener noreferrer"` : ""}`
+    : "";
+  const tourPreviewStyle = c.tour?.preview ? ` style="background-image:url('${esc(c.tour.preview)}')"` : "";
 
   return `<!doctype html>
 <html lang="ar" dir="rtl">
@@ -381,27 +393,28 @@ section{padding:0 20px}
 .sec-head h2{font-size:19px;font-weight:700}
 .sec-head::after{content:"";flex:1;height:1px;background:var(--line)}
 /* ---------- hero ---------- */
-.hero{
-  position:relative;min-height:70vh;max-height:600px;
-  display:flex;flex-direction:column;justify-content:flex-end;
-  padding:calc(env(safe-area-inset-top) + 20px) 20px 22px;
-  background:linear-gradient(to top,rgba(18,26,30,.82),rgba(18,26,30,.15) 55%,rgba(18,26,30,.28)),#2f4a54;
-  background-image:linear-gradient(to top,rgba(18,26,30,.82),rgba(18,26,30,.15) 55%,rgba(18,26,30,.28)),url('${esc(c.hero?.image || "")}');
-  background-size:cover;background-position:center;color:#fff;
+.hero{padding-top:env(safe-area-inset-top)}
+.hero-photo{
+  width:100%;aspect-ratio:4/3;max-height:62vh;
+  background-color:#2f4a54;                 /* clean fallback if photo is missing */
+  background-size:cover;background-position:center;background-repeat:no-repeat;
+  border-radius:0 0 22px 22px;
+  box-shadow:0 8px 22px rgba(30,40,35,.12);
 }
-.hero h1{font-size:29px;font-weight:700;line-height:1.3}
-.hero .htag{font-size:16px;font-weight:500;color:#f0e6d6;margin-top:4px}
-.hero .hloc{display:flex;align-items:center;gap:6px;font-size:13.5px;color:#e2dccf;margin-top:10px;opacity:.95}
-.hero .hloc svg{width:15px;height:15px;flex:none}
-.hero-rate{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.hero-info{padding:18px 20px 0}
+.hero-info h1{font-size:27px;font-weight:700;line-height:1.3;color:var(--ink)}
+.hero-info .htag{font-size:16px;font-weight:500;color:var(--accent);margin-top:3px}
+.hero-info .hloc{display:flex;align-items:center;gap:6px;font-size:13.5px;color:var(--muted);margin-top:10px}
+.hero-info .hloc svg{width:15px;height:15px;color:var(--accent);flex:none}
+.hero-rate{display:flex;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap}
 .hero-rate .pill{
   display:inline-flex;align-items:center;gap:6px;
-  background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.22);
-  border-radius:999px;padding:6px 12px;font-size:13px;font-weight:500;
-  -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);
+  border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600;
 }
-.hero-rate .pill b{font-weight:700}
-.hero-rate .pill svg{width:13px;height:13px;color:var(--accent);filter:brightness(1.6)}
+.pill-score{background:var(--accent);color:#fff}
+.pill-score b{font-weight:800}
+.pill-score svg{width:14px;height:14px;color:#fff}
+.hero-meta{font-size:12.5px;color:var(--muted)}
 /* ---------- primary CTA ---------- */
 .cta{
   display:flex;align-items:center;justify-content:center;gap:10px;
@@ -433,6 +446,7 @@ section{padding:0 20px}
   background:var(--tint);color:var(--tile);
 }
 .tile-ic svg{width:22px;height:22px}
+.tile-logo{width:26px;height:26px;object-fit:contain;display:block}
 .tile-body{flex:1;min-width:0;display:flex;flex-direction:column}
 .tile-label{font-size:15px;font-weight:700;line-height:1.35}
 .tile-help{font-size:12px;font-weight:400;color:var(--muted);line-height:1.4;margin-top:1px}
@@ -449,7 +463,7 @@ section{padding:0 20px}
 .tile-primary .tile-chev{color:rgba(255,255,255,.85)}
 .tile-primary:hover{box-shadow:0 10px 24px rgba(31,170,89,.28);border-color:var(--wa)}
 .tile-primary:active{background:#189655}
-/* per-tile accent identities (subtle: icon chip + top strip + hover border) */
+/* per-tile accent identities (icon chip tint + top strip + hover border) */
 .acc-wa     {--tile:#1daa61;--tint:#e4f4ea}
 .acc-gold   {--tile:#b98a34;--tint:#f5ecd7}
 .acc-teal   {--tile:#1f8a99;--tint:#e0eef0}
@@ -460,26 +474,36 @@ section{padding:0 20px}
 .acc-sand   {--tile:#a86f34;--tint:#f3e8d6}
 .acc-pink   {--tile:#b5518f;--tint:#f6e3ef}
 /* ---------- 360 tour card ---------- */
-.tour-card{background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden;margin-top:4px}
+.tour-note{font-size:14px;color:var(--muted);margin:-6px 0 12px;padding:0 2px}
+.tour-card{display:block;background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden;margin-top:0;transition:box-shadow .16s ease}
+a.tour-card:hover{box-shadow:0 8px 22px rgba(30,40,35,.12)}
+a.tour-card:active{transform:scale(.995)}
 .tour-preview{
   position:relative;aspect-ratio:16/9;background-color:#1f6b74;
   background-size:cover;background-position:center;background-repeat:no-repeat;
   display:grid;place-items:center;
 }
-.tour-preview::after{content:"";position:absolute;inset:0;background:rgba(15,30,34,.28)}
-.tour-play{
-  position:relative;z-index:1;width:60px;height:60px;border-radius:50%;
-  display:grid;place-items:center;color:#fff;
-  background:rgba(20,35,40,.45);border:1.5px solid rgba(255,255,255,.85);
+.tour-preview::after{content:"";position:absolute;inset:0;background:rgba(15,30,34,.26)}
+.tour-ring{
+  position:relative;z-index:1;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;
+  width:76px;height:76px;border-radius:50%;color:#fff;
+  background:rgba(20,35,40,.42);border:1.5px solid rgba(255,255,255,.9);
   -webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);
+  transition:background .16s ease;
 }
-.tour-play svg{width:30px;height:30px}
-.tour-body{padding:16px 16px 18px}
-.tour-body p{font-size:14.5px;color:var(--muted)}
-.tour-body .cta{margin-top:13px;background:#1f8a99}
-.tour-body .cta:active{background:#186f7b}
+a.tour-card:hover .tour-ring{background:rgba(20,35,40,.56)}
+.tour-ring svg{width:25px;height:25px}
+.tour-ring b{font-size:12px;font-weight:700;letter-spacing:.02em}
+.tour-btn{
+  margin-top:12px;padding:12px;font-size:14.5px;
+  background:var(--surface);color:#1c7683;border:1px solid var(--line);
+}
+.tour-btn svg{width:19px;height:19px}
+.tour-btn:active{background:#eef4f5}
+@media (prefers-reduced-motion:reduce){a.tour-card:active{transform:none}}
 /* ---------- trust ---------- */
-.trust{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin-top:26px}
+.trust{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin-top:30px}
 .trust-card{
   background:var(--surface);border:1px solid var(--line);border-radius:13px;
   padding:13px 6px;text-align:center;
@@ -549,17 +573,25 @@ footer .lines{margin-top:5px;font-size:13px;color:var(--muted)}
 .bar.show{transform:translateY(0)}
 .bar-inner{padding:10px 20px calc(env(safe-area-inset-bottom) + 10px)}
 .bar .cta{padding:14px;font-size:15.5px}
+/* ---------- desktop: center the mobile layout as an elegant card ---------- */
+@media (min-width:520px){
+  body{padding:26px 0}
+  .page{min-height:auto;border-radius:22px;overflow:hidden;box-shadow:0 18px 50px rgba(30,40,35,.16)}
+}
 </style>
 </head>
 <body>
 <div class="page">
   <header class="hero">
-    <h1>${esc(c.name)}</h1>
-    <p class="htag">${esc(c.heroTagline || "")}</p>
-    <p class="hloc">${ICONS.pin} ${esc(c.location || "")}</p>
-    <div class="hero-rate">
-      <span class="pill">${ICONS.star} <b>${esc(r.score || "")}</b> ${esc(r.scoreLabel || "")}</span>
-      <span class="pill">${esc(r.locationLabel || "")} <b>${esc(r.location || "")}</b></span>
+    <div class="hero-photo"${heroImg ? ` style="background-image:url('${esc(heroImg)}')"` : ""} role="img" aria-label="${esc(c.name)}"></div>
+    <div class="hero-info">
+      <h1>${esc(c.name)}</h1>
+      <p class="htag">${esc(c.heroTagline || "")}</p>
+      <p class="hloc">${ICONS.pin} ${esc(c.location || "")}</p>
+      <div class="hero-rate">
+        <span class="pill pill-score">${ICONS.star} <b>${esc(r.score || "")}</b> ${esc(r.scoreLabel || "")}</span>
+        <span class="hero-meta">${esc(r.count || "")} تقييم · ${esc(r.locationLabel || "")} ${esc(r.location || "")}</span>
+      </div>
     </div>
   </header>
 
@@ -570,6 +602,17 @@ footer .lines{margin-top:5px;font-size:13px;color:var(--muted)}
   <section>
     <div class="sec-head"><h2>عن المكان</h2></div>
     <div class="about"><p>${esc(c.about || "")}</p></div>
+  </section>
+
+  <section id="tour-360">
+    <div class="sec-head"><h2>${esc(c.tour?.title || "شاهد المكان بجولة 360")}</h2></div>
+    ${c.tour?.text ? `<p class="tour-note">${esc(c.tour.text)}</p>` : ""}
+    ${tourUrl ? `<a class="tour-card"${tourLinkAttrs} aria-label="${esc(c.tour?.button || "فتح جولة 360")}">` : `<div class="tour-card">`}
+      <div class="tour-preview"${tourPreviewStyle} role="img" aria-label="معاينة جولة 360">
+        <span class="tour-ring">${ICONS.tour}<b>360°</b></span>
+      </div>
+    ${tourUrl ? `</a>` : `</div>`}
+    <a class="cta tour-btn" href="${esc(tourUrl || "#")}"${tourUrl && tourExternal ? ` target="_blank" rel="noopener noreferrer"` : ""}>${ICONS.tour} ${esc(c.tour?.button || "فتح جولة 360")}</a>
   </section>
 
   <section>${sections}</section>
@@ -587,19 +630,6 @@ footer .lines{margin-top:5px;font-size:13px;color:var(--muted)}
   <section>
     <div class="sec-head"><h2>أبرز ما أعجب الضيوف</h2></div>
     <ul class="highlights">${highlights}</ul>
-  </section>
-
-  <section id="tour-360">
-    <div class="sec-head"><h2>${esc(c.tour?.title || "شاهد المكان بجولة 360")}</h2></div>
-    <div class="tour-card">
-      <div class="tour-preview" style="background-image:url('${esc(c.tour?.preview || "")}')" role="img" aria-label="معاينة جولة 360">
-        <span class="tour-play">${ICONS.play}</span>
-      </div>
-      <div class="tour-body">
-        <p>${esc(c.tour?.text || "")}</p>
-        <a class="cta" href="${esc(c.tour?.url || "#")}" target="_blank" rel="noopener noreferrer">${ICONS.tour} ${esc(c.tour?.button || "فتح جولة 360")}</a>
-      </div>
-    </div>
   </section>
 
   <section id="prices-times">

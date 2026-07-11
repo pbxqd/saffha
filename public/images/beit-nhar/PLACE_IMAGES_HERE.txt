@@ -2,11 +2,11 @@ Drop the real Beit Nhar photos here (same file names). Until then the page
 shows calm colored placeholder panels — no broken images.
 
 Required files (this folder):
-  hero.jpg        wide hero photo, shown full-width at the top   (recommended 1600 x 1200)
-  beachfront.jpg  "الإطلالة والشاطئ" section                      (recommended 1200 x 750)
-  room.jpg        "الغرف والإقامة" section                        (recommended 1200 x 750)
-  terrace.jpg     "الجلسات والمرافق" section                      (recommended 1200 x 750)
-  kuula-360-preview.jpg  360 tour preview card (id="tour-360")    (recommended 1280 x 720)
+  hero.jpeg        wide hero photo, shown full-width at the top   (recommended 1600 x 1200)
+  beachfront.jpeg  "الإطلالة والشاطئ" section                      (recommended 1200 x 750)
+  room.jpeg        "الغرف والإقامة" section                        (recommended 1200 x 750)
+  terrace.jpeg     "الجلسات والمرافق" section                      (recommended 1200 x 750)
+  kuula-360-preview.jpeg  360 tour preview card (id="tour-360")    (recommended 1280 x 720)
 
 Also required for WhatsApp/social sharing (in ../../og/):
   og/beit-nhar.jpg   link-preview image                          (exactly 1200 x 630)

@@ -5,7 +5,7 @@
   "nameEn": "Nhar Accommodation House",
   "city": "صحار، عُمان",
   "heroTagline": "مواجه للشاطئ في صحار",
-  "positioning": "بيت ضيافة مواجه للشاطئ في صحار، قريب من شاطئ سوهار والخدمات.",
+  "positioning": "بيت ضيافة مواجه للشاطئ في صحار، قريب من شاطئ صحار والخدمات.",
   "location": "طريق السلطان قابوس، صلان، صحار، عُمان",
   "whatsapp": "96890000000",
   "whatsappMessage": "مرحباً، أرغب بالاستفسار عن الحجز في بيت نهار للضيافة.",
@@ -14,15 +14,15 @@
   "instagramUrl": "https://instagram.com/beitnhar",
   "bookingUrl": "https://www.booking.com/",
   "almasaraUrl": "https://example.com/almasara",
-  "tourUrl": "https://example.com/360-tour",
-  "hero": { "image": "/images/beit-nhar/hero.jpg" },
+  "tourUrl": "https://kuula.co/post/n1/collection/7Tk62",
+  "hero": { "image": "/images/beit-nhar/hero.jpeg" },
   "ratings": {
     "score": "9.0",
     "scoreLabel": "تقييم ممتاز",
     "location": "9.3",
     "locationLabel": "الموقع",
     "count": "646",
-    "distance": "100 م من شاطئ سوهار"
+    "distance": "100 م من شاطئ صحار"
   },
 
   "_quickLinksNote": "Order + look of the action tiles on /beit-nhar/. Reorder items here to reorder the grid. First item with \"primary\": true becomes the full-width dominant tile. 'accent' picks the color identity (see .acc-* in src/template.js). Use 'type' for dynamic external URLs (whatsapp/map/tour/booking/almasara/instagram/phone) or 'anchor' for in-page scroll.",
@@ -33,18 +33,18 @@
     { "icon": "map",        "label": "الموقع",             "help": "افتح الخريطة",              "type": "map",       "accent": "map" },
     { "icon": "bell",       "label": "المرافق",            "help": "الخدمات المتوفرة",          "anchor": "#facilities",   "accent": "neutral" },
     { "icon": "doc",        "label": "الشروط",             "help": "معلومات مهمة قبل الحجز",     "anchor": "#conditions",   "accent": "slate" },
-    { "icon": "bed",        "label": "Booking",            "help": "صفحة الحجز الخارجية",        "type": "booking",   "accent": "navy" },
-    { "icon": "calendar",   "label": "المسرة",             "help": "الحجز عبر منصة محلية",       "type": "almasara",  "accent": "sand" },
-    { "icon": "instagram",  "label": "إنستغرام",           "help": "صور وتحديثات",              "type": "instagram", "accent": "pink" }
+    { "icon": "bed",        "label": "Booking",            "help": "صفحة الحجز الخارجية",        "type": "booking",   "accent": "navy",  "img": "/icons/booking.png" },
+    { "icon": "calendar",   "label": "المسرة",             "help": "الحجز عبر منصة محلية",       "type": "almasara",  "accent": "sand",  "img": "/icons/almasara.png" },
+    { "icon": "instagram",  "label": "إنستغرام",           "help": "صور وتحديثات",              "type": "instagram", "accent": "pink",  "img": "/icons/instagram.webp" }
   ],
 
   "trust": [
     { "value": "9.0", "label": "تقييم ممتاز" },
     { "value": "9.3", "label": "موقع ممتاز" },
     { "value": "646", "label": "تقييم" },
-    { "value": "100 م", "label": "من شاطئ سوهار" }
+    { "value": "100 م", "label": "من شاطئ صحار" }
   ],
-  "about": "يقع بيت نهار للضيافة في صحار بالقرب من شاطئ سوهار، ويوفر إقامة هادئة بجانب البحر مع مواقف مجانية، واي فاي سريع، غرف عائلية، وخدمة غرف. مناسب للعائلات والأزواج ومن يبحث عن مكان نظيف وهادئ قريب من الخدمات.",
+  "about": "يقع بيت نهار للضيافة في صحار بالقرب من شاطئ صحار، ويوفر إقامة هادئة بجانب البحر مع مواقف مجانية، واي فاي سريع، غرف عائلية، وخدمة غرف. مناسب للعائلات والأزواج ومن يبحث عن مكان نظيف وهادئ قريب من الخدمات.",
   "sections": [
     {
       "title": "الإطلالة والشاطئ",
@@ -54,7 +54,7 @@
     },
     {
       "title": "الغرف والإقامة",
-      "image": "/images/beit-nhar/room.jpg",
+      "image": "/images/beit-nhar/room.jpeg",
       "tone": "warm",
       "text": "غرف مكيفة مع تلفزيون، ثلاجة، غلاية، حمام خاص، وبعض الغرف بإطلالة على البحر."
     },
@@ -99,7 +99,7 @@
     "text": "استكشف الغرف والجلسات والإطلالة قبل الحجز.",
     "button": "فتح جولة 360",
     "preview": "/images/beit-nhar/kuula-360-preview.jpg",
-    "url": "https://example.com/360-tour"
+    "url": "https://kuula.co/post/n1/collection/7Tk62"
   },
   "pricesTimes": [
     { "label": "تسجيل الوصول", "value": "من 3:00 م إلى 11:00 م" },

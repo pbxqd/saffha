@@ -1,0 +1,14 @@
+Drop the three quick-action tile logos here (official brand assets).
+Until a file exists, that tile keeps its current inline SVG icon — no broken
+images. Once you add a file and rebuild, the tile shows the logo automatically.
+
+Required files (this folder), .svg preferred, .png also accepted:
+  booking.svg    (or booking.png)    — Booking tile
+  instagram.svg  (or instagram.png)  — Instagram tile
+  almasara.svg   (or almasara.png)   — المسرة tile
+
+Guidelines:
+  - Square-ish logo, transparent background.
+  - Displayed at 24x24 px inside the icon chip (object-fit: contain).
+  - Use official brand assets you have the right to use.
+  - Local files only — no remote URLs (blocked by the site's CSP).
