@@ -351,9 +351,17 @@ export function renderHospitalityPage(c) {
 <meta property="og:title" content="${esc(og.title || c.name)}">
 <meta property="og:description" content="${esc(og.description || c.positioning || "")}">
 ${og.url ? `<meta property="og:url" content="${esc(og.url)}">` : ""}
-${og.image ? `<meta property="og:image" content="${esc(og.image)}">` : ""}
+${og.image ? `<meta property="og:image" content="${esc(og.image)}">
+<meta property="og:image:secure_url" content="${esc(og.image)}">
+<meta property="og:image:type" content="${esc(og.imageType || "image/jpeg")}">
+<meta property="og:image:width" content="${esc(String(og.imageWidth || 1200))}">
+<meta property="og:image:height" content="${esc(String(og.imageHeight || 630))}">
+<meta property="og:image:alt" content="${esc(og.imageAlt || og.title || c.name)}">` : ""}
 ${og.locale ? `<meta property="og:locale" content="${esc(og.locale)}">` : ""}
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(og.title || c.name)}">
+<meta name="twitter:description" content="${esc(og.description || c.positioning || "")}">
+${og.image ? `<meta name="twitter:image" content="${esc(og.image)}">` : ""}
 ${og.url ? `<link rel="canonical" href="${esc(og.url)}">` : ""}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 ${FONT}
