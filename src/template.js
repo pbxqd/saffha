@@ -338,6 +338,53 @@ export function renderHospitalityPage(c) {
     : "";
   const tourPreviewStyle = c.tour?.preview ? ` style="background-image:url('${esc(c.tour.preview)}')"` : "";
 
+  // Premium 360: when tour.embedUrl is set, the section shows a responsive,
+  // rounded Kuula iframe (no third-party script) with the external button kept
+  // as a fallback. When it's absent, the section renders exactly as before
+  // (preview card + button), so pages without an embed stay byte-identical.
+  const tourEmbed = c.tour?.embedUrl || "";
+  // Optional "tall" layout (tour.embedLayout === "tall"): a taller, mobile-first
+  // immersive embed sized by clamp() instead of aspect-ratio. Absent this flag,
+  // the embed renders exactly as before (aspect-ratio card), so existing pages
+  // stay byte-identical.
+  const tourTall = Boolean(tourEmbed) && c.tour?.embedLayout === "tall";
+  const tourEmbedStyle = tourTall
+    ? `<style>
+.tour-embed{width:100%;height:clamp(520px,72vh,720px);margin:14px 0 16px;border-radius:var(--radius);overflow:hidden;border:1px solid var(--line);background:#000;box-shadow:0 10px 30px rgba(30,40,35,.14)}
+.tour-embed iframe{width:100%;height:100%;border:0;display:block}
+</style>
+`
+    : tourEmbed
+    ? `<style>
+.tour-embed{position:relative;width:100%;aspect-ratio:4/3;margin:14px 0 16px;border-radius:var(--radius);overflow:hidden;border:1px solid var(--line);background:#000;box-shadow:0 10px 30px rgba(30,40,35,.14)}
+.tour-embed iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
+@media(min-width:520px){.tour-embed{aspect-ratio:16/9}}
+</style>
+`
+    : "";
+  const tourIframe = tourTall
+    ? `<iframe title="جولة 360 لبيت نهار للضيافة" width="100%" frameborder="0" allow="xr-spatial-tracking; gyroscope; accelerometer" allowfullscreen scrolling="no" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" src="${esc(tourEmbed)}"></iframe>`
+    : `<iframe src="${esc(tourEmbed)}" title="جولة 360 لبيت نهار للضيافة" loading="lazy" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
+  const tour360Section = tourEmbed
+    ? `  <section id="tour-360" class="tour-premium">
+    <div class="sec-head"><h2>${esc(c.tour?.title || "شاهد المكان بجولة 360")}</h2></div>
+    ${c.tour?.text ? `<p class="tour-note">${esc(c.tour.text)}</p>` : ""}
+    <div class="tour-embed">
+      ${tourIframe}
+    </div>
+    <a class="cta tour-btn" href="${esc(tourUrl || "#")}"${tourUrl && tourExternal ? ` target="_blank" rel="noopener noreferrer"` : ""}>${ICONS.tour} ${esc(c.tour?.button || "فتح جولة 360")}</a>
+  </section>`
+    : `  <section id="tour-360">
+    <div class="sec-head"><h2>${esc(c.tour?.title || "شاهد المكان بجولة 360")}</h2></div>
+    ${c.tour?.text ? `<p class="tour-note">${esc(c.tour.text)}</p>` : ""}
+    ${tourUrl ? `<a class="tour-card"${tourLinkAttrs} aria-label="${esc(c.tour?.button || "فتح جولة 360")}">` : `<div class="tour-card">`}
+      <div class="tour-preview"${tourPreviewStyle} role="img" aria-label="معاينة جولة 360">
+        <span class="tour-ring">${ICONS.tour}<b>360°</b></span>
+      </div>
+    ${tourUrl ? `</a>` : `</div>`}
+    <a class="cta tour-btn" href="${esc(tourUrl || "#")}"${tourUrl && tourExternal ? ` target="_blank" rel="noopener noreferrer"` : ""}>${ICONS.tour} ${esc(c.tour?.button || "فتح جولة 360")}</a>
+  </section>`;
+
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -587,7 +634,7 @@ footer .lines{margin-top:5px;font-size:13px;color:var(--muted)}
   .page{min-height:auto;border-radius:22px;overflow:hidden;box-shadow:0 18px 50px rgba(30,40,35,.16)}
 }
 </style>
-</head>
+${tourEmbedStyle}</head>
 <body>
 <div class="page">
   <header class="hero">
@@ -612,16 +659,7 @@ footer .lines{margin-top:5px;font-size:13px;color:var(--muted)}
     <div class="about"><p>${esc(c.about || "")}</p></div>
   </section>
 
-  <section id="tour-360">
-    <div class="sec-head"><h2>${esc(c.tour?.title || "شاهد المكان بجولة 360")}</h2></div>
-    ${c.tour?.text ? `<p class="tour-note">${esc(c.tour.text)}</p>` : ""}
-    ${tourUrl ? `<a class="tour-card"${tourLinkAttrs} aria-label="${esc(c.tour?.button || "فتح جولة 360")}">` : `<div class="tour-card">`}
-      <div class="tour-preview"${tourPreviewStyle} role="img" aria-label="معاينة جولة 360">
-        <span class="tour-ring">${ICONS.tour}<b>360°</b></span>
-      </div>
-    ${tourUrl ? `</a>` : `</div>`}
-    <a class="cta tour-btn" href="${esc(tourUrl || "#")}"${tourUrl && tourExternal ? ` target="_blank" rel="noopener noreferrer"` : ""}>${ICONS.tour} ${esc(c.tour?.button || "فتح جولة 360")}</a>
-  </section>
+${tour360Section}
 
   <section>${sections}</section>
 
