@@ -296,17 +296,52 @@ export function renderHospitalityPage(c) {
   // The hero photo lives in the top hero only. If a lower section points at the
   // same image, render it as a clean placeholder tone instead of duplicating it.
   const heroImg = c.hero?.image || "";
+  // Optional scene list (tour.scenes): drives the scene tab chips and the loading/
+  // status flow on the enhanced 360 section. Only pages that define it (i.e.
+  // /beit-nhar-5/) get tabs; without it, everything below stays byte-identical.
+  const sceneList = Array.isArray(c.tour?.scenes) ? c.tour.scenes : [];
+  const hasScenes = sceneList.length > 0;
   const sections = (c.sections || [])
     .map((s) => {
       const usePhoto = s.image && s.image !== heroImg;
+      // Optional per-section 360 link: a small, subtle pill button. Its href is a
+      // real Kuula scene URL that opens in a new tab when JS is off. With JS on,
+      // /app.js reads the data-kuula-* attributes to swap the main iframe in place
+      // instead. It's a plain <a> (no iframe, no script) and only rendered when the
+      // section provides kuulaUrl, so sections without it — and every existing
+      // page — stay byte-identical.
+      // When the page has scenes, the CTA also carries scene/now/loading data so a
+      // click activates the matching tab and drives the loading status (gated, so
+      // pages without scenes keep the exact same CTA markup).
+      const sc = hasScenes ? sceneList.find((v) => v.src === s.kuulaUrl) : null;
+      const sceneAttrs = sc
+        ? ` data-kuula-scene="${esc(sc.key)}" data-kuula-now="${esc(sc.now || s.title)}" data-kuula-loading="${esc(sc.loading || sc.tab || s.title)}"`
+        : "";
+      const sectionCta = s.kuulaUrl
+        ? `
+        <a class="feat-360" href="${esc(s.kuulaUrl)}" target="_blank" rel="noopener noreferrer" data-kuula-switch data-kuula-target="#tour-360-frame" data-kuula-src="${esc(s.kuulaUrl)}" data-kuula-label="${esc(s.title)}"${sceneAttrs}>${ICONS.tour}<span>${esc(s.ctaLabel || "شاهد هذا المكان 360")}</span></a>`
+        : "";
       return `
       <article class="feat">
         <div class="feat-img tone-${esc(s.tone || "warm")}"${usePhoto ? ` style="background-image:url('${esc(s.image)}')"` : ""} role="img" aria-label="${esc(s.title)}"></div>
         <h3>${esc(s.title)}</h3>
-        <p>${esc(s.text)}</p>
+        <p>${esc(s.text)}</p>${sectionCta}
       </article>`;
     })
     .join("");
+  // Inject the pill CSS only when at least one section has a 360 link.
+  const hasSectionKuula = (c.sections || []).some((s) => s.kuulaUrl);
+  const sectionKuulaStyle = hasSectionKuula
+    ? `<style>
+.feat-360{display:inline-flex;align-items:center;gap:7px;margin-top:11px;padding:8px 13px;border-radius:999px;font-size:13px;font-weight:600;color:#1c7683;background:var(--surface);border:1px solid var(--line);text-decoration:none}
+.feat-360 svg{width:16px;height:16px;flex:0 0 auto}
+.feat-360:active{background:#eef4f5}
+.feat-360.is-active{background:#eef4f5;border-color:#bcd7db;color:#155e69}
+.tour-now{font-size:13px;color:var(--muted);margin:2px 0 12px;padding:0 2px}
+.tour-now b{color:var(--ink);font-weight:700}
+</style>
+`
+    : "";
 
   const facilities = (c.facilities || [])
     .map((f) => `<li>${ICONS.check}<span>${esc(f)}</span></li>`)
@@ -348,6 +383,45 @@ export function renderHospitalityPage(c) {
   // the embed renders exactly as before (aspect-ratio card), so existing pages
   // stay byte-identical.
   const tourTall = Boolean(tourEmbed) && c.tour?.embedLayout === "tall";
+  // In-page scene switching: when the page has both the main embed and per-section
+  // 360 links, the iframe gets a stable id and a "now viewing" label that /app.js
+  // updates as CTAs are clicked. Gated so pages without section links (all existing
+  // pages) render byte-identically.
+  const tourSwitch = Boolean(tourEmbed) && hasSectionKuula;
+  const frameId = tourSwitch ? ` id="tour-360-frame"` : "";
+  // Enhanced scene-switching (only /beit-nhar-5/): scene tab chips above the iframe
+  // + a full-text status line that shows a loading message during the swap. Gated
+  // on tour.scenes, so /beit-nhar-4/ and every other page stay byte-identical.
+  const tourScenes = Boolean(tourEmbed) && hasScenes;
+  const sceneTabs = tourScenes
+    ? `
+    <div class="scene-tabs" role="tablist" aria-label="مشاهد الجولة">${sceneList
+        .map(
+          (v, i) =>
+            `<button type="button" class="scene-tab${i === 0 ? " is-active" : ""}" data-kuula-tab data-kuula-scene="${esc(v.key)}" data-kuula-src="${esc(v.src)}" data-kuula-now="${esc(v.now)}" data-kuula-loading="${esc(v.loading || v.tab)}" aria-pressed="${i === 0 ? "true" : "false"}">${esc(v.tab)}</button>`
+        )
+        .join("")}</div>`
+    : "";
+  const sceneTabsStyle = tourScenes
+    ? `<style>
+.scene-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 12px;padding:0 2px}
+.scene-tab{font:inherit;font-size:13px;font-weight:600;color:var(--muted);background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:8px 14px;cursor:pointer;transition:background .15s,color .15s,border-color .15s}
+.scene-tab.is-active{background:#eef4f5;border-color:#bcd7db;color:#155e69}
+.tour-embed.is-loading{position:relative}
+.tour-embed.is-loading::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,.35)}
+.tour-embed.is-loading::before{content:"";position:absolute;top:50%;left:50%;width:34px;height:34px;margin:-17px 0 0 -17px;border:3px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;z-index:1;animation:kspin .8s linear infinite}
+@keyframes kspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.tour-embed.is-loading::before{animation:none}}
+</style>
+`
+    : "";
+  const tourNowLabel = tourScenes
+    ? `
+    <p class="tour-now" data-kuula-status data-now-tpl="أنت تشاهد الآن: {name}" data-load-tpl="جاري تحميل مشهد {name}...">أنت تشاهد الآن: ${esc(sceneList[0].now)}</p>`
+    : tourSwitch
+    ? `
+    <p class="tour-now">أنت تشاهد الآن: <b data-kuula-now>الجولة الكاملة</b></p>`
+    : "";
   const tourEmbedStyle = tourTall
     ? `<style>
 .tour-embed{width:100%;height:clamp(520px,72vh,720px);margin:14px 0 16px;border-radius:var(--radius);overflow:hidden;border:1px solid var(--line);background:#000;box-shadow:0 10px 30px rgba(30,40,35,.14)}
@@ -363,15 +437,15 @@ export function renderHospitalityPage(c) {
 `
     : "";
   const tourIframe = tourTall
-    ? `<iframe title="جولة 360 لبيت نهار للضيافة" width="100%" frameborder="0" allow="xr-spatial-tracking; gyroscope; accelerometer" allowfullscreen scrolling="no" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" src="${esc(tourEmbed)}"></iframe>`
-    : `<iframe src="${esc(tourEmbed)}" title="جولة 360 لبيت نهار للضيافة" loading="lazy" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
+    ? `<iframe${frameId} title="جولة 360 لبيت نهار للضيافة" width="100%" frameborder="0" allow="xr-spatial-tracking; gyroscope; accelerometer" allowfullscreen scrolling="no" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" src="${esc(tourEmbed)}"></iframe>`
+    : `<iframe${frameId} src="${esc(tourEmbed)}" title="جولة 360 لبيت نهار للضيافة" loading="lazy" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
   const tour360Section = tourEmbed
     ? `  <section id="tour-360" class="tour-premium">
     <div class="sec-head"><h2>${esc(c.tour?.title || "شاهد المكان بجولة 360")}</h2></div>
-    ${c.tour?.text ? `<p class="tour-note">${esc(c.tour.text)}</p>` : ""}
+    ${c.tour?.text ? `<p class="tour-note">${esc(c.tour.text)}</p>` : ""}${sceneTabs}
     <div class="tour-embed">
       ${tourIframe}
-    </div>
+    </div>${tourNowLabel}
     <a class="cta tour-btn" href="${esc(tourUrl || "#")}"${tourUrl && tourExternal ? ` target="_blank" rel="noopener noreferrer"` : ""}>${ICONS.tour} ${esc(c.tour?.button || "فتح جولة 360")}</a>
   </section>`
     : `  <section id="tour-360">
@@ -634,7 +708,7 @@ footer .lines{margin-top:5px;font-size:13px;color:var(--muted)}
   .page{min-height:auto;border-radius:22px;overflow:hidden;box-shadow:0 18px 50px rgba(30,40,35,.16)}
 }
 </style>
-${tourEmbedStyle}</head>
+${tourEmbedStyle}${sectionKuulaStyle}${sceneTabsStyle}</head>
 <body>
 <div class="page">
   <header class="hero">
