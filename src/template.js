@@ -653,7 +653,7 @@ footer .lines{margin-top:5px;font-size:13px;color:var(--muted)}
   <section>
     <div class="sec-head"><h2>الموقع</h2></div>
     <div class="panel">
-      <p>${esc(c.location || "")} — قريب من شاطئ سوهار والخدمات.</p>
+      <p>${esc(c.location || "")} — قريب من شاطئ صحار والخدمات.</p>
       <a class="cta" href="${esc(c.mapUrl || "#")}" target="_blank" rel="noopener noreferrer">${ICONS.map} افتح الموقع على الخريطة</a>
     </div>
   </section>
