@@ -301,6 +301,11 @@ export function renderHospitalityPage(c) {
   // /beit-nhar-5/) get tabs; without it, everything below stays byte-identical.
   const sceneList = Array.isArray(c.tour?.scenes) ? c.tour.scenes : [];
   const hasScenes = sceneList.length > 0;
+  // Official Kuula Player API mode (tour.useApi): only /beit-nhar-6/. When on, the
+  // iframe is marked data-kuula-api and tabs/CTAs carry data-kuula-post-id so
+  // /app.js can call KuulaPlayerAPI.load(frameId, postId) instead of swapping
+  // iframe.src. Gated, so pages without it stay byte-identical.
+  const useApi = hasScenes && c.tour?.useApi === true;
   const sections = (c.sections || [])
     .map((s) => {
       const usePhoto = s.image && s.image !== heroImg;
@@ -315,7 +320,7 @@ export function renderHospitalityPage(c) {
       // pages without scenes keep the exact same CTA markup).
       const sc = hasScenes ? sceneList.find((v) => v.src === s.kuulaUrl) : null;
       const sceneAttrs = sc
-        ? ` data-kuula-scene="${esc(sc.key)}" data-kuula-now="${esc(sc.now || s.title)}" data-kuula-loading="${esc(sc.loading || sc.tab || s.title)}"`
+        ? ` data-kuula-scene="${esc(sc.key)}" data-kuula-now="${esc(sc.now || s.title)}" data-kuula-loading="${esc(sc.loading || sc.tab || s.title)}"${useApi && sc.postId ? ` data-kuula-post-id="${esc(sc.postId)}"` : ""}`
         : "";
       const sectionCta = s.kuulaUrl
         ? `
@@ -389,6 +394,14 @@ export function renderHospitalityPage(c) {
   // pages) render byte-identically.
   const tourSwitch = Boolean(tourEmbed) && hasSectionKuula;
   const frameId = tourSwitch ? ` id="tour-360-frame"` : "";
+  // Marker that puts /app.js into Kuula Player API mode (only /beit-nhar-6/).
+  const apiAttr = useApi ? ` data-kuula-api="true"` : "";
+  // Official Kuula Player API script (api.js only, NOT embed.js), loaded on the API
+  // page only. Placed before /app.js so KuulaPlayerAPI is defined first. CSP allows
+  // https://static.kuula.io in script-src.
+  const kuulaApiScript = useApi
+    ? `<script src="https://static.kuula.io/api.js"></script>\n`
+    : "";
   // Enhanced scene-switching (only /beit-nhar-5/): scene tab chips above the iframe
   // + a full-text status line that shows a loading message during the swap. Gated
   // on tour.scenes, so /beit-nhar-4/ and every other page stay byte-identical.
@@ -398,7 +411,7 @@ export function renderHospitalityPage(c) {
     <div class="scene-tabs" role="tablist" aria-label="مشاهد الجولة">${sceneList
         .map(
           (v, i) =>
-            `<button type="button" class="scene-tab${i === 0 ? " is-active" : ""}" data-kuula-tab data-kuula-scene="${esc(v.key)}" data-kuula-src="${esc(v.src)}" data-kuula-now="${esc(v.now)}" data-kuula-loading="${esc(v.loading || v.tab)}" aria-pressed="${i === 0 ? "true" : "false"}">${esc(v.tab)}</button>`
+            `<button type="button" class="scene-tab${i === 0 ? " is-active" : ""}" data-kuula-tab data-kuula-scene="${esc(v.key)}" data-kuula-src="${esc(v.src)}" data-kuula-now="${esc(v.now)}" data-kuula-loading="${esc(v.loading || v.tab)}"${useApi && v.postId ? ` data-kuula-post-id="${esc(v.postId)}"` : ""} aria-pressed="${i === 0 ? "true" : "false"}">${esc(v.tab)}</button>`
         )
         .join("")}</div>`
     : "";
@@ -437,8 +450,8 @@ export function renderHospitalityPage(c) {
 `
     : "";
   const tourIframe = tourTall
-    ? `<iframe${frameId} title="جولة 360 لبيت نهار للضيافة" width="100%" frameborder="0" allow="xr-spatial-tracking; gyroscope; accelerometer" allowfullscreen scrolling="no" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" src="${esc(tourEmbed)}"></iframe>`
-    : `<iframe${frameId} src="${esc(tourEmbed)}" title="جولة 360 لبيت نهار للضيافة" loading="lazy" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
+    ? `<iframe${frameId}${apiAttr} title="جولة 360 لبيت نهار للضيافة" width="100%" frameborder="0" allow="xr-spatial-tracking; gyroscope; accelerometer" allowfullscreen scrolling="no" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" src="${esc(tourEmbed)}"></iframe>`
+    : `<iframe${frameId}${apiAttr} src="${esc(tourEmbed)}" title="جولة 360 لبيت نهار للضيافة" loading="lazy" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
   const tour360Section = tourEmbed
     ? `  <section id="tour-360" class="tour-premium">
     <div class="sec-head"><h2>${esc(c.tour?.title || "شاهد المكان بجولة 360")}</h2></div>
@@ -782,7 +795,7 @@ ${tour360Section}
   </div>
 </div>
 
-<script src="/app.js" defer></script>
+${kuulaApiScript}<script src="/app.js" defer></script>
 </body>
 </html>`;
 }

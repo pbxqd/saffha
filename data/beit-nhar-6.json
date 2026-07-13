@@ -1,0 +1,253 @@
+{
+  "slug": "beit-nhar-6",
+  "template": "hospitality",
+  "name": "بيت نهار للضيافة",
+  "nameEn": "Nhar Accommodation House",
+  "city": "صحار، عُمان",
+  "heroTagline": "مواجه للشاطئ في صحار",
+  "positioning": "بيت ضيافة مواجه للشاطئ في صحار، قريب من شاطئ صحار والخدمات.",
+  "location": "طريق السلطان قابوس، صلان، صحار، عُمان",
+  "whatsapp": "96890804077",
+  "whatsappMessage": "السلام عليكم، أرغب بالاستفسار عن الحجز في بيت نهار للضيافة.",
+  "phone": "+96890000000",
+  "mapUrl": "https://maps.app.goo.gl/yTtyfXxcxB2pnUm29",
+  "instagramUrl": "https://instagram.com/nharsohar/",
+  "bookingUrl": "https://booking.com/hotel/om/byt-nhr-lldyf.ar.html",
+  "almasaraUrl": "https://example.com/almasara",
+  "tourUrl": "https://kuula.co/post/n1/collection/7Tk62",
+  "hero": {
+    "image": "/images/beit-nhar/hero.jpeg"
+  },
+  "ratings": {
+    "score": "9.0",
+    "scoreLabel": "تقييم ممتاز",
+    "location": "9.3",
+    "locationLabel": "الموقع",
+    "count": "646",
+    "distance": "100 م من شاطئ صحار"
+  },
+  "_quickLinksNote": "Order + look of the action tiles on /beit-nhar-2/. Reorder items here to reorder the grid. First item with \"primary\": true becomes the full-width dominant tile. 'accent' picks the color identity (see .acc-* in src/template.js). Use 'type' for dynamic external URLs (whatsapp/map/tour/booking/almasara/instagram/phone) or 'anchor' for in-page scroll.",
+  "quickLinks": [
+    {
+      "icon": "whatsapp",
+      "label": "واتساب للحجز",
+      "help": "احجز أو استفسر مباشرة",
+      "type": "whatsapp",
+      "accent": "wa",
+      "primary": true
+    },
+    {
+      "icon": "tag",
+      "label": "الأسعار والتواقيت",
+      "help": "الدخول، الخروج، والأسعار",
+      "anchor": "#prices-times",
+      "accent": "gold"
+    },
+    {
+      "icon": "tour",
+      "label": "جولة 360",
+      "help": "شاهد المكان قبل الحجز",
+      "anchor": "#tour-360",
+      "accent": "teal"
+    },
+    {
+      "icon": "map",
+      "label": "الموقع",
+      "help": "افتح الخريطة",
+      "type": "map",
+      "accent": "map"
+    },
+    {
+      "icon": "bell",
+      "label": "المرافق",
+      "help": "الخدمات المتوفرة",
+      "anchor": "#facilities",
+      "accent": "neutral"
+    },
+    {
+      "icon": "doc",
+      "label": "الشروط",
+      "help": "معلومات مهمة قبل الحجز",
+      "anchor": "#conditions",
+      "accent": "slate"
+    },
+    {
+      "icon": "bed",
+      "label": "Booking",
+      "help": "صفحة الحجز الخارجية",
+      "type": "booking",
+      "accent": "navy",
+      "img": "/icons/booking.png"
+    },
+    {
+      "icon": "calendar",
+      "label": "المسرة",
+      "help": "الحجز عبر منصة محلية",
+      "type": "almasara",
+      "accent": "sand",
+      "img": "/icons/almasara.png"
+    },
+    {
+      "icon": "instagram",
+      "label": "إنستغرام",
+      "help": "صور وتحديثات",
+      "type": "instagram",
+      "accent": "pink",
+      "img": "/icons/instagram.webp"
+    }
+  ],
+  "trust": [
+    {
+      "value": "9.0",
+      "label": "تقييم ممتاز"
+    },
+    {
+      "value": "9.3",
+      "label": "موقع ممتاز"
+    },
+    {
+      "value": "646",
+      "label": "تقييم"
+    },
+    {
+      "value": "100 م",
+      "label": "من شاطئ صحار"
+    }
+  ],
+  "about": "يقع بيت نهار للضيافة في صحار بالقرب من شاطئ صحار، ويوفر إقامة هادئة بجانب البحر مع مواقف مجانية، واي فاي سريع، غرف عائلية، وخدمة غرف. مناسب للعائلات والأزواج ومن يبحث عن مكان نظيف وهادئ قريب من الخدمات.",
+  "sections": [
+    {
+      "title": "الإطلالة والشاطئ",
+      "image": "/images/beit-nhar/beachfront.jpg",
+      "tone": "sea",
+      "text": "مبنى مواجه للشاطئ بالقرب من الماء، مناسب للجلوس الهادئ وسماع صوت البحر.",
+      "kuulaUrl": "https://kuula.co/share/LXGr7/collection/7Tk62?logo=0&info=0&fs=1&vr=1&sd=1&initload=0&thumbs=1",
+      "ctaLabel": "شاهد الإطلالة 360"
+    },
+    {
+      "title": "الغرف والإقامة",
+      "image": "/images/beit-nhar/room.jpeg",
+      "tone": "warm",
+      "text": "غرف مكيفة مع تلفزيون، ثلاجة، غلاية، حمام خاص، وبعض الغرف بإطلالة على البحر.",
+      "kuulaUrl": "https://kuula.co/share/LXGr6/collection/7Tk62?logo=0&info=0&fs=1&vr=1&sd=1&initload=0&thumbs=1",
+      "ctaLabel": "شاهد الغرفة 360"
+    },
+    {
+      "title": "الجلسات والإطلالة",
+      "image": "/images/beit-nhar/terrace.jpg",
+      "tone": "green",
+      "text": "جلسة خارجية مطلة على البحر، مناسبة للقهوة والراحة ومشاهدة الإطلالة.",
+      "kuulaUrl": "https://kuula.co/share/LXGrp/collection/7Tk62?logo=0&info=0&fs=1&vr=1&sd=1&initload=0&thumbs=1",
+      "ctaLabel": "شاهد الجلسات 360"
+    }
+  ],
+  "facilities": [
+    "مواجه للشاطئ",
+    "واي فاي سريع",
+    "مواقف مجانية",
+    "غرف عائلية",
+    "غرف لغير المدخنين",
+    "خدمة الغرف",
+    "تكييف",
+    "حمام خاص",
+    "تراس",
+    "تلفزيون",
+    "ثلاجة وغلاية",
+    "حيوانات أليفة عند الطلب"
+  ],
+  "rooms": [
+    "شاليه بغرفتي نوم",
+    "غرفة كينغ مع إطلالة على البحر",
+    "غرفة مزدوجة مع إطلالة على البحر",
+    "شقة بغرفة نوم واحدة",
+    "غرفة ديلوكس مطلة على البحر"
+  ],
+  "highlights": [
+    "مكان واسع ونظيف",
+    "طاقم متعاون",
+    "إطلالة جميلة على البحر",
+    "قريب من الخدمات",
+    "تسجيل دخول وخروج سريع",
+    "هدوء ونظافة وحسن تعامل"
+  ],
+  "_tourEmbedNote": "embedUrl is the official Kuula Pro embed src (Share -> Embed in Kuula), rendered as an <iframe> only (no Kuula script). embedLayout \"tall\" selects the mobile-first immersive height clamp(520px,72vh,720px) used on /beit-nhar-3/. To swap the tour, replace embedUrl. url stays the normal public Kuula link for the external fallback button.",
+  "tour": {
+    "title": "جولة 360 داخل بيت نهار",
+    "text": "استكشف الغرف والجلسات والإطلالة على البحر بجولة تفاعلية قبل الحجز.",
+    "button": "فتح الجولة في Kuula",
+    "preview": "/images/beit-nhar/kuula-360-preview.jpg",
+    "url": "https://kuula.co/post/n1/collection/7Tk62",
+    "embedUrl": "https://kuula.co/share/collection/7Tk62?logo=0&info=0&fs=1&vr=1&sd=1&initload=0&thumbs=1",
+    "embedLayout": "tall",
+    "scenes": [
+      {
+        "key": "full",
+        "tab": "الجولة الكاملة",
+        "now": "الجولة الكاملة",
+        "loading": "الجولة الكاملة",
+        "src": "https://kuula.co/share/collection/7Tk62?logo=0&info=0&fs=1&vr=1&sd=1&initload=0&thumbs=1"
+      },
+      {
+        "key": "sea",
+        "tab": "الإطلالة",
+        "now": "الإطلالة والشاطئ",
+        "loading": "الإطلالة",
+        "src": "https://kuula.co/share/LXGr7/collection/7Tk62?logo=0&info=0&fs=1&vr=1&sd=1&initload=0&thumbs=1",
+        "postId": "LXGr7"
+      },
+      {
+        "key": "rooms",
+        "tab": "الغرف",
+        "now": "الغرف والإقامة",
+        "loading": "الغرف",
+        "src": "https://kuula.co/share/LXGr6/collection/7Tk62?logo=0&info=0&fs=1&vr=1&sd=1&initload=0&thumbs=1",
+        "postId": "LXGr6"
+      },
+      {
+        "key": "terrace",
+        "tab": "الجلسات",
+        "now": "الجلسات والإطلالة",
+        "loading": "الجلسات",
+        "src": "https://kuula.co/share/LXGrp/collection/7Tk62?logo=0&info=0&fs=1&vr=1&sd=1&initload=0&thumbs=1",
+        "postId": "LXGrp"
+      }
+    ],
+    "useApi": true
+  },
+  "pricesTimes": [
+    {
+      "label": "تسجيل الوصول",
+      "value": "من 3:00 م إلى 11:00 م"
+    },
+    {
+      "label": "تسجيل المغادرة",
+      "value": "من 7:00 ص إلى 1:00 م"
+    },
+    {
+      "label": "الأسعار",
+      "value": "حسب التاريخ ونوع الغرفة"
+    }
+  ],
+  "conditions": [
+    {
+      "label": "مواقف السيارات",
+      "value": "موقف خاص مجاني متوفر"
+    },
+    {
+      "label": "إثبات الهوية",
+      "value": "يُطلب إبراز بطاقة هوية عند الوصول"
+    },
+    {
+      "label": "الحيوانات الأليفة",
+      "value": "مسموح بها عند الطلب دون تكلفة إضافية"
+    }
+  ],
+  "og": {
+    "title": "بيت نهار للضيافة | Saffha",
+    "description": "بيت ضيافة مواجه للشاطئ في صحار، مع غرف عائلية، واي فاي سريع، مواقف مجانية، وتقييم ممتاز.",
+    "url": "https://saffha.com/beit-nhar-6/",
+    "image": "https://saffha.com/og/beit-nhar.jpg",
+    "locale": "ar_OM"
+  },
+  "_sectionsKuulaNote": "Kuula Player API mode (tour.useApi). api.js (https://static.kuula.io/api.js) is loaded on this page only; scene tabs/CTAs with a postId use KuulaPlayerAPI.load(frameId, postId) to switch WITHOUT reloading iframe.src. The full-tour tab has no postId and falls back to an iframe.src swap. postIds (sea LXGr7, rooms LXGr6, terrace LXGrp) are the share-URL segments and are UNVERIFIED against the live API — confirm via the gated console logs on /beit-nhar-6/. Section CTA hrefs remain as the no-JS / no-API fallback (open scene in new tab)."
+}
