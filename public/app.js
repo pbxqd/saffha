@@ -153,7 +153,8 @@
      so it only ever appears on the API page. Behavior is unchanged; this only
      observes and prints state. ===== */
   var apiScriptEl = document.querySelector('script[src*="static.kuula.io"]');
-  var dbgVisible = !!(window.location && /\bkuulaDebug=1\b/.test(window.location.search || ""));
+  const debugEnabled =
+    new URLSearchParams(window.location.search).get("kuulaDebug") === "1";
   var DBG = {
     scriptLoaded: !!apiScriptEl, apiReady: false, frameId: null,
     lastScene: null, lastPostId: null, method: null,
@@ -166,19 +167,24 @@
   var dbgPanel = document.createElement("div");
   dbgPanel.id = "kuula-debug";
   dbgPanel.setAttribute("dir", "ltr");
-  dbgPanel.hidden = !dbgVisible;
-  dbgPanel.setAttribute("aria-hidden", dbgVisible ? "false" : "true");
-  dbgPanel.style.cssText = dbgVisible
-    ? "margin:16px 2px;padding:12px 14px;border:1px solid #d4483b;border-radius:12px;" +
+  dbgPanel.hidden = true;
+  dbgPanel.setAttribute("aria-hidden", "true");
+  dbgPanel.style.cssText = "display:none";
+  if (debugEnabled) {
+    dbgPanel.hidden = false;
+    dbgPanel.setAttribute("aria-hidden", "false");
+    dbgPanel.style.cssText =
+      "margin:16px 2px;padding:12px 14px;border:1px solid #d4483b;border-radius:12px;" +
       "background:#fff7f6;color:#26221b;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;" +
-      "white-space:pre-wrap;word-break:break-word;max-height:280px;overflow-y:auto;overflow-x:auto"
-    : "display:none";
+      "white-space:pre-wrap;word-break:break-word;max-height:280px;overflow-y:auto;overflow-x:auto";
+  }
   (function mountPanel() {
     var sec = document.getElementById("tour-360");
     if (sec && sec.parentNode) sec.parentNode.insertBefore(dbgPanel, sec.nextSibling);
     else if (document.body) document.body.appendChild(dbgPanel);
   })();
   function dbgRender() {
+    if (!debugEnabled) return;
     var L = [];
     L.push("KUULA DEBUG — /beit-nhar-6/ (temporary, not for production)");
     L.push("API script loaded: " + (DBG.scriptLoaded ? "yes" : "no"));
