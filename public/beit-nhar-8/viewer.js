@@ -1,3 +1,8 @@
+import {
+  cloneTourConfiguration,
+  validateTourConfiguration
+} from "./chunks/chunk-NEFSLMRJ.js";
+
 // node_modules/three/build/three.core.js
 var REVISION = "184";
 var CullFaceNone = 0;
@@ -12412,6 +12417,228 @@ var Frustum = class {
     return new this.constructor().copy(this);
   }
 };
+var LineBasicMaterial = class extends Material {
+  /**
+   * Constructs a new line basic material.
+   *
+   * @param {Object} [parameters] - An object with one or more properties
+   * defining the material's appearance. Any property of the material
+   * (including any property from inherited materials) can be passed
+   * in here. Color values can be passed any type of value accepted
+   * by {@link Color#set}.
+   */
+  constructor(parameters) {
+    super();
+    this.isLineBasicMaterial = true;
+    this.type = "LineBasicMaterial";
+    this.color = new Color(16777215);
+    this.map = null;
+    this.linewidth = 1;
+    this.linecap = "round";
+    this.linejoin = "round";
+    this.fog = true;
+    this.setValues(parameters);
+  }
+  copy(source) {
+    super.copy(source);
+    this.color.copy(source.color);
+    this.map = source.map;
+    this.linewidth = source.linewidth;
+    this.linecap = source.linecap;
+    this.linejoin = source.linejoin;
+    this.fog = source.fog;
+    return this;
+  }
+};
+var _vStart = /* @__PURE__ */ new Vector3();
+var _vEnd = /* @__PURE__ */ new Vector3();
+var _inverseMatrix$1 = /* @__PURE__ */ new Matrix4();
+var _ray$1 = /* @__PURE__ */ new Ray();
+var _sphere$1 = /* @__PURE__ */ new Sphere();
+var _intersectPointOnRay = /* @__PURE__ */ new Vector3();
+var _intersectPointOnSegment = /* @__PURE__ */ new Vector3();
+var Line = class extends Object3D {
+  /**
+   * Constructs a new line.
+   *
+   * @param {BufferGeometry} [geometry] - The line geometry.
+   * @param {Material|Array<Material>} [material] - The line material.
+   */
+  constructor(geometry = new BufferGeometry(), material = new LineBasicMaterial()) {
+    super();
+    this.isLine = true;
+    this.type = "Line";
+    this.geometry = geometry;
+    this.material = material;
+    this.morphTargetDictionary = void 0;
+    this.morphTargetInfluences = void 0;
+    this.updateMorphTargets();
+  }
+  copy(source, recursive) {
+    super.copy(source, recursive);
+    this.material = Array.isArray(source.material) ? source.material.slice() : source.material;
+    this.geometry = source.geometry;
+    return this;
+  }
+  /**
+   * Computes an array of distance values which are necessary for rendering dashed lines.
+   * For each vertex in the geometry, the method calculates the cumulative length from the
+   * current point to the very beginning of the line.
+   *
+   * @return {Line} A reference to this line.
+   */
+  computeLineDistances() {
+    const geometry = this.geometry;
+    if (geometry.index === null) {
+      const positionAttribute = geometry.attributes.position;
+      const lineDistances = [0];
+      for (let i = 1, l = positionAttribute.count; i < l; i++) {
+        _vStart.fromBufferAttribute(positionAttribute, i - 1);
+        _vEnd.fromBufferAttribute(positionAttribute, i);
+        lineDistances[i] = lineDistances[i - 1];
+        lineDistances[i] += _vStart.distanceTo(_vEnd);
+      }
+      geometry.setAttribute("lineDistance", new Float32BufferAttribute(lineDistances, 1));
+    } else {
+      warn("Line.computeLineDistances(): Computation only possible with non-indexed BufferGeometry.");
+    }
+    return this;
+  }
+  /**
+   * Computes intersection points between a casted ray and this line.
+   *
+   * @param {Raycaster} raycaster - The raycaster.
+   * @param {Array<Object>} intersects - The target array that holds the intersection points.
+   */
+  raycast(raycaster, intersects) {
+    const geometry = this.geometry;
+    const matrixWorld = this.matrixWorld;
+    const threshold = raycaster.params.Line.threshold;
+    const drawRange = geometry.drawRange;
+    if (geometry.boundingSphere === null) geometry.computeBoundingSphere();
+    _sphere$1.copy(geometry.boundingSphere);
+    _sphere$1.applyMatrix4(matrixWorld);
+    _sphere$1.radius += threshold;
+    if (raycaster.ray.intersectsSphere(_sphere$1) === false) return;
+    _inverseMatrix$1.copy(matrixWorld).invert();
+    _ray$1.copy(raycaster.ray).applyMatrix4(_inverseMatrix$1);
+    const localThreshold = threshold / ((this.scale.x + this.scale.y + this.scale.z) / 3);
+    const localThresholdSq = localThreshold * localThreshold;
+    const step = this.isLineSegments ? 2 : 1;
+    const index = geometry.index;
+    const attributes = geometry.attributes;
+    const positionAttribute = attributes.position;
+    if (index !== null) {
+      const start = Math.max(0, drawRange.start);
+      const end = Math.min(index.count, drawRange.start + drawRange.count);
+      for (let i = start, l = end - 1; i < l; i += step) {
+        const a = index.getX(i);
+        const b = index.getX(i + 1);
+        const intersect2 = checkIntersection(this, raycaster, _ray$1, localThresholdSq, a, b, i);
+        if (intersect2) {
+          intersects.push(intersect2);
+        }
+      }
+      if (this.isLineLoop) {
+        const a = index.getX(end - 1);
+        const b = index.getX(start);
+        const intersect2 = checkIntersection(this, raycaster, _ray$1, localThresholdSq, a, b, end - 1);
+        if (intersect2) {
+          intersects.push(intersect2);
+        }
+      }
+    } else {
+      const start = Math.max(0, drawRange.start);
+      const end = Math.min(positionAttribute.count, drawRange.start + drawRange.count);
+      for (let i = start, l = end - 1; i < l; i += step) {
+        const intersect2 = checkIntersection(this, raycaster, _ray$1, localThresholdSq, i, i + 1, i);
+        if (intersect2) {
+          intersects.push(intersect2);
+        }
+      }
+      if (this.isLineLoop) {
+        const intersect2 = checkIntersection(this, raycaster, _ray$1, localThresholdSq, end - 1, start, end - 1);
+        if (intersect2) {
+          intersects.push(intersect2);
+        }
+      }
+    }
+  }
+  /**
+   * Sets the values of {@link Line#morphTargetDictionary} and {@link Line#morphTargetInfluences}
+   * to make sure existing morph targets can influence this 3D object.
+   */
+  updateMorphTargets() {
+    const geometry = this.geometry;
+    const morphAttributes = geometry.morphAttributes;
+    const keys = Object.keys(morphAttributes);
+    if (keys.length > 0) {
+      const morphAttribute = morphAttributes[keys[0]];
+      if (morphAttribute !== void 0) {
+        this.morphTargetInfluences = [];
+        this.morphTargetDictionary = {};
+        for (let m = 0, ml = morphAttribute.length; m < ml; m++) {
+          const name = morphAttribute[m].name || String(m);
+          this.morphTargetInfluences.push(0);
+          this.morphTargetDictionary[name] = m;
+        }
+      }
+    }
+  }
+};
+function checkIntersection(object, raycaster, ray, thresholdSq, a, b, i) {
+  const positionAttribute = object.geometry.attributes.position;
+  _vStart.fromBufferAttribute(positionAttribute, a);
+  _vEnd.fromBufferAttribute(positionAttribute, b);
+  const distSq = ray.distanceSqToSegment(_vStart, _vEnd, _intersectPointOnRay, _intersectPointOnSegment);
+  if (distSq > thresholdSq) return;
+  _intersectPointOnRay.applyMatrix4(object.matrixWorld);
+  const distance3 = raycaster.ray.origin.distanceTo(_intersectPointOnRay);
+  if (distance3 < raycaster.near || distance3 > raycaster.far) return;
+  return {
+    distance: distance3,
+    // What do we want? intersection point on the ray or on the segment??
+    // point: raycaster.ray.at( distance ),
+    point: _intersectPointOnSegment.clone().applyMatrix4(object.matrixWorld),
+    index: i,
+    face: null,
+    faceIndex: null,
+    barycoord: null,
+    object
+  };
+}
+var _start = /* @__PURE__ */ new Vector3();
+var _end = /* @__PURE__ */ new Vector3();
+var LineSegments = class extends Line {
+  /**
+   * Constructs a new line segments.
+   *
+   * @param {BufferGeometry} [geometry] - The line geometry.
+   * @param {Material|Array<Material>} [material] - The line material.
+   */
+  constructor(geometry, material) {
+    super(geometry, material);
+    this.isLineSegments = true;
+    this.type = "LineSegments";
+  }
+  computeLineDistances() {
+    const geometry = this.geometry;
+    if (geometry.index === null) {
+      const positionAttribute = geometry.attributes.position;
+      const lineDistances = [];
+      for (let i = 0, l = positionAttribute.count; i < l; i += 2) {
+        _start.fromBufferAttribute(positionAttribute, i);
+        _end.fromBufferAttribute(positionAttribute, i + 1);
+        lineDistances[i] = i === 0 ? 0 : lineDistances[i - 1];
+        lineDistances[i + 1] = lineDistances[i] + _start.distanceTo(_end);
+      }
+      geometry.setAttribute("lineDistance", new Float32BufferAttribute(lineDistances, 1));
+    } else {
+      warn("LineSegments.computeLineDistances(): Computation only possible with non-indexed BufferGeometry.");
+    }
+    return this;
+  }
+};
 var CubeTexture = class extends Texture {
   /**
    * Constructs a new cube texture.
@@ -12878,6 +13105,82 @@ var SphereGeometry = class _SphereGeometry extends BufferGeometry {
     return new _SphereGeometry(data.radius, data.widthSegments, data.heightSegments, data.phiStart, data.phiLength, data.thetaStart, data.thetaLength);
   }
 };
+var WireframeGeometry = class extends BufferGeometry {
+  /**
+   * Constructs a new wireframe geometry.
+   *
+   * @param {?BufferGeometry} [geometry=null] - The geometry.
+   */
+  constructor(geometry = null) {
+    super();
+    this.type = "WireframeGeometry";
+    this.parameters = {
+      geometry
+    };
+    if (geometry !== null) {
+      const vertices = [];
+      const edges = /* @__PURE__ */ new Set();
+      const start = new Vector3();
+      const end = new Vector3();
+      if (geometry.index !== null) {
+        const position = geometry.attributes.position;
+        const indices = geometry.index;
+        let groups = geometry.groups;
+        if (groups.length === 0) {
+          groups = [{ start: 0, count: indices.count, materialIndex: 0 }];
+        }
+        for (let o = 0, ol = groups.length; o < ol; ++o) {
+          const group = groups[o];
+          const groupStart = group.start;
+          const groupCount = group.count;
+          for (let i = groupStart, l = groupStart + groupCount; i < l; i += 3) {
+            for (let j = 0; j < 3; j++) {
+              const index1 = indices.getX(i + j);
+              const index2 = indices.getX(i + (j + 1) % 3);
+              start.fromBufferAttribute(position, index1);
+              end.fromBufferAttribute(position, index2);
+              if (isUniqueEdge(start, end, edges) === true) {
+                vertices.push(start.x, start.y, start.z);
+                vertices.push(end.x, end.y, end.z);
+              }
+            }
+          }
+        }
+      } else {
+        const position = geometry.attributes.position;
+        for (let i = 0, l = position.count / 3; i < l; i++) {
+          for (let j = 0; j < 3; j++) {
+            const index1 = 3 * i + j;
+            const index2 = 3 * i + (j + 1) % 3;
+            start.fromBufferAttribute(position, index1);
+            end.fromBufferAttribute(position, index2);
+            if (isUniqueEdge(start, end, edges) === true) {
+              vertices.push(start.x, start.y, start.z);
+              vertices.push(end.x, end.y, end.z);
+            }
+          }
+        }
+      }
+      this.setAttribute("position", new Float32BufferAttribute(vertices, 3));
+    }
+  }
+  copy(source) {
+    super.copy(source);
+    this.parameters = Object.assign({}, source.parameters);
+    return this;
+  }
+};
+function isUniqueEdge(start, end, edges) {
+  const hash1 = `${start.x},${start.y},${start.z}-${end.x},${end.y},${end.z}`;
+  const hash2 = `${end.x},${end.y},${end.z}-${start.x},${start.y},${start.z}`;
+  if (edges.has(hash1) === true || edges.has(hash2) === true) {
+    return false;
+  } else {
+    edges.add(hash1);
+    edges.add(hash2);
+    return true;
+  }
+}
 function cloneUniforms(src) {
   const dst = {};
   for (const u in src) {
@@ -34844,48 +35147,639 @@ _VirtualTourPlugin.configParser = getConfig3;
 _VirtualTourPlugin.readonlyOptions = Object.keys(getConfig3.defaults);
 var VirtualTourPlugin = _VirtualTourPlugin;
 
-// src/beit-nhar-8/viewer.js
-var imageBase = "/images/beit-nhar-8/test";
-var TOUR_SETTINGS = {
-  nadirCover: {
-    enabled: false,
-    diameter: 24,
-    mode: "solid",
-    color: "#000000",
-    blurStrength: 12,
-    feather: 8
+// node_modules/@photo-sphere-viewer/equirectangular-tiles-adapter/index.module.js
+var Task = class {
+  constructor(id, priority, fn) {
+    this.id = id;
+    this.priority = priority;
+    this.fn = fn;
+    this.status = 1;
+  }
+  start() {
+    this.status = 2;
+    return this.fn(this).then(
+      () => {
+        this.status = 4;
+      },
+      () => {
+        this.status = 5;
+      }
+    );
+  }
+  cancel() {
+    this.status = 3;
+  }
+  isCancelled() {
+    return this.status === 3;
   }
 };
-var NODES = [
-  {
-    id: "scene-1",
-    name: "\u0627\u0644\u0645\u0634\u0647\u062F \u0627\u0644\u0623\u0648\u0644",
-    panorama: `${imageBase}/scene-1.jpg`,
-    links: [
-      {
-        nodeId: "scene-2",
-        position: {
-          yaw: "300deg",
-          pitch: "-5deg"
-        }
-      }
-    ]
-  },
-  {
-    id: "scene-2",
-    name: "\u0627\u0644\u0645\u0634\u0647\u062F \u0627\u0644\u062B\u0627\u0646\u064A",
-    panorama: `${imageBase}/scene-2.jpg`,
-    links: [
-      {
-        nodeId: "scene-1",
-        position: {
-          yaw: "180.78deg",
-          pitch: "-21.82deg"
-        }
-      }
-    ]
+var Queue = class {
+  constructor(concurency = 8) {
+    this.concurency = concurency;
+    this.runningTasks = {};
+    this.tasks = {};
   }
-];
+  enqueue(task) {
+    this.tasks[task.id] = task;
+  }
+  clear() {
+    Object.values(this.tasks).forEach((task) => task.cancel());
+    this.tasks = {};
+    this.runningTasks = {};
+  }
+  setPriority(taskId, priority) {
+    const task = this.tasks[taskId];
+    if (task) {
+      task.priority = priority;
+      if (task.status === 0) {
+        task.status = 1;
+      }
+    }
+  }
+  disableAllTasks() {
+    Object.values(this.tasks).forEach((task) => {
+      task.status = 0;
+    });
+  }
+  start() {
+    if (Object.keys(this.runningTasks).length >= this.concurency) {
+      return;
+    }
+    const nextTask = Object.values(this.tasks).filter(
+      (task) => task.status === 1
+      /* PENDING */
+    ).sort((a, b) => b.priority - a.priority).pop();
+    if (nextTask) {
+      this.runningTasks[nextTask.id] = true;
+      nextTask.start().then(() => {
+        if (!nextTask.isCancelled()) {
+          delete this.tasks[nextTask.id];
+          delete this.runningTasks[nextTask.id];
+          this.start();
+        }
+      });
+      this.start();
+    }
+  }
+};
+function buildErrorMaterial() {
+  const canvas = new OffscreenCanvas(512, 512);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#333";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.font = `${canvas.width / 5}px serif`;
+  ctx.fillStyle = "#a22";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("\u26A0", canvas.width / 2, canvas.height / 2);
+  return new MeshBasicMaterial({ map: utils_exports.createTexture(canvas) });
+}
+function createWireFrame(geometry) {
+  const wireframe = new WireframeGeometry(geometry);
+  const line = new LineSegments(wireframe);
+  line.material.depthTest = false;
+  line.material.depthWrite = false;
+  line.material.opacity = 0.25;
+  line.material.transparent = true;
+  return line;
+}
+var DEBUG_COLORS = ["dodgerblue", "limegreen", "indianred"];
+function buildDebugTexture(image, level, id) {
+  const canvas = document.createElement("canvas");
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = DEBUG_COLORS[level % DEBUG_COLORS.length];
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.globalCompositeOperation = "multiply";
+  ctx.drawImage(image, 0, 0);
+  const fontSize = image.width / 7;
+  ctx.globalCompositeOperation = "source-over";
+  ctx.fillStyle = "white";
+  ctx.font = `${fontSize}px monospace`;
+  ctx.textAlign = "center";
+  id.split("\n").forEach((id2, i) => {
+    ctx.fillText(id2, image.width / 2, image.height / 2 + fontSize * (0.3 + i));
+  });
+  return canvas;
+}
+function isMultiTiles(panorama) {
+  return !!panorama.levels;
+}
+function computeTileConfig(tile, level, data) {
+  return {
+    ...tile,
+    level,
+    colSize: tile.width / tile.cols,
+    rowSize: tile.width / 2 / tile.rows,
+    facesByCol: data.SPHERE_SEGMENTS / tile.cols,
+    facesByRow: data.SPHERE_HORIZONTAL_SEGMENTS / tile.rows
+  };
+}
+function getTileConfig(panorama, hFov, vFov, viewerSize, data) {
+  let tile;
+  let level;
+  if (!isMultiTiles(panorama)) {
+    level = 0;
+    tile = { ...panorama };
+  } else {
+    if (viewerSize) {
+      level = panorama.levels.findIndex((pLevel) => {
+        const hResolution = pLevel.width / 360 * hFov;
+        const vResolution = pLevel.width / 2 / 180 * vFov;
+        return hResolution >= viewerSize.width && vResolution >= viewerSize.height;
+      });
+      if (level === -1) {
+        level = panorama.levels.length - 1;
+      }
+    } else {
+      level = 0;
+    }
+    tile = panorama.levels[level];
+  }
+  return computeTileConfig(tile, level, data);
+}
+function getTileConfigByIndex(panorama, level, data) {
+  if (!isMultiTiles(panorama) || !panorama.levels[level]) {
+    return null;
+  } else {
+    return computeTileConfig(panorama.levels[level], level, data);
+  }
+}
+function checkPanoramaConfig(panorama, data) {
+  if (typeof panorama !== "object" || !panorama.tileUrl) {
+    throw new PSVError("Invalid panorama configuration, are you using the right adapter?");
+  }
+  if (isMultiTiles(panorama)) {
+    panorama.levels.forEach((level) => {
+      checkTile(level, data);
+      if ("zoomRange" in level) {
+        utils_exports.logWarn('EquirectangularTilesAdapter: "zoomRange" property is deprecated and must be removed');
+      }
+    });
+    panorama.levels.sort((a, b) => a.width - b.width);
+  } else {
+    checkTile(panorama, data);
+  }
+}
+function checkTile(tile, data) {
+  if (!tile.width || !tile.cols || !tile.rows) {
+    throw new PSVError("Invalid panorama configuration, are you using the right adapter?");
+  }
+  if (tile.cols > data.SPHERE_SEGMENTS) {
+    throw new PSVError(`Panorama cols must not be greater than ${data.SPHERE_SEGMENTS}.`);
+  }
+  if (tile.rows > data.SPHERE_HORIZONTAL_SEGMENTS) {
+    throw new PSVError(`Panorama rows must not be greater than ${data.SPHERE_HORIZONTAL_SEGMENTS}.`);
+  }
+  if (!MathUtils.isPowerOfTwo(tile.cols) || !MathUtils.isPowerOfTwo(tile.rows)) {
+    throw new PSVError("Panorama cols and rows must be powers of 2.");
+  }
+}
+function getCacheKey(panorama, firstTile) {
+  for (let i = 0; i < firstTile.cols; i++) {
+    const url = panorama.tileUrl(i, firstTile.rows / 2, firstTile.level);
+    if (url) {
+      return url;
+    }
+  }
+  return panorama.tileUrl.toString();
+}
+var NB_VERTICES_BY_FACE = 6;
+var NB_VERTICES_BY_SMALL_FACE = 3;
+var ATTR_UV = "uv";
+var ATTR_POSITION = "position";
+var ERROR_LEVEL = -1;
+function tileId(tile) {
+  return `${tile.col}x${tile.row}/${tile.config.level}`;
+}
+function meshes(group) {
+  return group.children;
+}
+var getConfig4 = utils_exports.getConfigParser({
+  resolution: 64,
+  showErrorTile: true,
+  baseBlur: true,
+  antialias: true,
+  debug: false,
+  useXmpData: false
+});
+var vertexPosition = new Vector3();
+var _EquirectangularTilesAdapter = class _EquirectangularTilesAdapter2 extends AbstractAdapter {
+  constructor(viewer2, config) {
+    super(viewer2);
+    this.state = {
+      tileConfig: null,
+      tiles: {},
+      faces: {},
+      geom: null,
+      materials: [],
+      errorMaterial: null,
+      inTransition: false
+    };
+    this.queue = new Queue();
+    this.config = getConfig4(config);
+    this.adapter = new EquirectangularAdapter(this.viewer, {
+      shader: false,
+      resolution: this.config.resolution,
+      blur: this.config.baseBlur
+    });
+    this.SPHERE_SEGMENTS = this.config.resolution;
+    this.SPHERE_HORIZONTAL_SEGMENTS = this.SPHERE_SEGMENTS / 2;
+    this.NB_VERTICES = 2 * this.SPHERE_SEGMENTS * NB_VERTICES_BY_SMALL_FACE + (this.SPHERE_HORIZONTAL_SEGMENTS - 2) * this.SPHERE_SEGMENTS * NB_VERTICES_BY_FACE;
+    this.NB_GROUPS = this.SPHERE_SEGMENTS * this.SPHERE_HORIZONTAL_SEGMENTS;
+    if (this.viewer.config.requestHeaders) {
+      utils_exports.logWarn(
+        'EquirectangularTilesAdapter fallbacks to file loader because "requestHeaders" where provided. Consider removing "requestHeaders" if you experience performances issues.'
+      );
+    }
+  }
+  static withConfig(config) {
+    return [_EquirectangularTilesAdapter2, config];
+  }
+  init() {
+    super.init();
+    this.viewer.addEventListener(events_exports.TransitionDoneEvent.type, this);
+    this.viewer.addEventListener(events_exports.PositionUpdatedEvent.type, this);
+    this.viewer.addEventListener(events_exports.ZoomUpdatedEvent.type, this);
+  }
+  destroy() {
+    this.viewer.removeEventListener(events_exports.TransitionDoneEvent.type, this);
+    this.viewer.removeEventListener(events_exports.PositionUpdatedEvent.type, this);
+    this.viewer.removeEventListener(events_exports.ZoomUpdatedEvent.type, this);
+    this.__cleanup();
+    this.state.errorMaterial?.map?.dispose();
+    this.state.errorMaterial?.dispose();
+    this.adapter.destroy();
+    delete this.adapter;
+    delete this.state.geom;
+    delete this.state.errorMaterial;
+    super.destroy();
+  }
+  /**
+   * @internal
+   */
+  handleEvent(e) {
+    switch (e.type) {
+      case events_exports.PositionUpdatedEvent.type:
+      case events_exports.ZoomUpdatedEvent.type:
+        this.__refresh();
+        break;
+      case events_exports.TransitionDoneEvent.type:
+        this.state.inTransition = false;
+        if (e.completed) {
+          this.__switchMesh(this.viewer.renderer.mesh);
+        }
+        break;
+    }
+  }
+  supportsTransition(panorama) {
+    return !!panorama.baseUrl;
+  }
+  supportsPreload(panorama) {
+    return !!panorama.baseUrl;
+  }
+  textureCoordsToSphericalCoords(point, data) {
+    return this.adapter.textureCoordsToSphericalCoords(point, data);
+  }
+  sphericalCoordsToTextureCoords(position, data) {
+    return this.adapter.sphericalCoordsToTextureCoords(position, data);
+  }
+  async loadTexture(panorama, loader = true) {
+    checkPanoramaConfig(panorama, this);
+    const firstTile = getTileConfig(panorama, 0, 0, null, this);
+    const panoData = {
+      isEquirectangular: true,
+      fullWidth: firstTile.width,
+      fullHeight: firstTile.width / 2,
+      croppedWidth: firstTile.width,
+      croppedHeight: firstTile.width / 2,
+      croppedX: 0,
+      croppedY: 0,
+      poseHeading: 0,
+      posePitch: 0,
+      poseRoll: 0
+    };
+    if (panorama.baseUrl) {
+      const textureData = await this.adapter.loadTexture(panorama.baseUrl, loader, panorama.basePanoData, true);
+      return {
+        panorama,
+        panoData: {
+          ...panoData,
+          baseData: textureData.panoData
+        },
+        cacheKey: textureData.cacheKey,
+        texture: textureData.texture
+      };
+    } else {
+      return {
+        panorama,
+        panoData: {
+          ...panoData,
+          baseData: null
+        },
+        cacheKey: getCacheKey(panorama, firstTile),
+        texture: null
+      };
+    }
+  }
+  createMesh(panoData) {
+    const baseMesh = this.adapter.createMesh(panoData.baseData ?? panoData);
+    const geometry = new SphereGeometry(
+      constants_exports.SPHERE_RADIUS,
+      this.SPHERE_SEGMENTS,
+      this.SPHERE_HORIZONTAL_SEGMENTS,
+      -Math.PI / 2
+    ).scale(-1, 1, 1).toNonIndexed();
+    geometry.clearGroups();
+    let i = 0;
+    let k = 0;
+    for (; i < this.SPHERE_SEGMENTS * NB_VERTICES_BY_SMALL_FACE; i += NB_VERTICES_BY_SMALL_FACE) {
+      geometry.addGroup(i, NB_VERTICES_BY_SMALL_FACE, k++);
+    }
+    for (; i < this.NB_VERTICES - this.SPHERE_SEGMENTS * NB_VERTICES_BY_SMALL_FACE; i += NB_VERTICES_BY_FACE) {
+      geometry.addGroup(i, NB_VERTICES_BY_FACE, k++);
+    }
+    for (; i < this.NB_VERTICES; i += NB_VERTICES_BY_SMALL_FACE) {
+      geometry.addGroup(i, NB_VERTICES_BY_SMALL_FACE, k++);
+    }
+    const materials = [];
+    const material = new MeshBasicMaterial({
+      opacity: 0,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false
+    });
+    for (let g = 0; g < this.NB_GROUPS; g++) {
+      materials.push(material);
+    }
+    const tilesMesh = new Mesh(geometry, materials);
+    tilesMesh.renderOrder = 1;
+    const group = new Group();
+    group.add(baseMesh);
+    group.add(tilesMesh);
+    return group;
+  }
+  /**
+   * Applies the base texture and starts the loading of tiles
+   */
+  setTexture(group, textureData, transition) {
+    const [baseMesh] = meshes(group);
+    if (textureData.texture) {
+      this.adapter.setTexture(baseMesh, {
+        panorama: textureData.panorama.baseUrl,
+        texture: textureData.texture,
+        panoData: textureData.panoData.baseData
+      });
+    } else {
+      baseMesh.visible = false;
+    }
+    if (transition) {
+      this.state.inTransition = true;
+    } else {
+      this.__switchMesh(group);
+    }
+  }
+  setTextureOpacity(group, opacity) {
+    const [baseMesh] = meshes(group);
+    this.adapter.setTextureOpacity(baseMesh, opacity);
+  }
+  disposeTexture({ texture }) {
+    texture?.dispose();
+  }
+  disposeMesh(group) {
+    const [baseMesh, tilesMesh] = meshes(group);
+    baseMesh.geometry.dispose();
+    baseMesh.material.dispose();
+    tilesMesh.geometry.dispose();
+    tilesMesh.material.forEach((m) => {
+      m.map?.dispose();
+      m.dispose();
+    });
+  }
+  /**
+   * Compute visible tiles and load them
+   */
+  __refresh() {
+    if (!this.state.geom || this.state.inTransition) {
+      return;
+    }
+    const panorama = this.viewer.config.panorama;
+    const tileConfig = getTileConfig(panorama, this.viewer.state.hFov, this.viewer.state.vFov, this.viewer.state.size, this);
+    const verticesPosition = this.state.geom.getAttribute(ATTR_POSITION);
+    const tilesToLoad = {};
+    for (let i = 0; i < this.NB_VERTICES; i += 1) {
+      vertexPosition.fromBufferAttribute(verticesPosition, i);
+      vertexPosition.applyEuler(this.viewer.renderer.sphereCorrection);
+      if (this.viewer.renderer.isObjectVisible(vertexPosition)) {
+        let segmentIndex;
+        if (i < this.SPHERE_SEGMENTS * NB_VERTICES_BY_SMALL_FACE) {
+          segmentIndex = Math.floor(i / 3);
+        } else if (i < this.NB_VERTICES - this.SPHERE_SEGMENTS * NB_VERTICES_BY_SMALL_FACE) {
+          segmentIndex = Math.floor((i / 3 - this.SPHERE_SEGMENTS) / 2) + this.SPHERE_SEGMENTS;
+        } else {
+          segmentIndex = Math.floor((i - this.NB_VERTICES - this.SPHERE_SEGMENTS * NB_VERTICES_BY_SMALL_FACE) / 3) + this.SPHERE_HORIZONTAL_SEGMENTS * (this.SPHERE_SEGMENTS - 1);
+        }
+        const segmentRow = Math.floor(segmentIndex / this.SPHERE_SEGMENTS);
+        const segmentCol = segmentIndex - segmentRow * this.SPHERE_SEGMENTS;
+        let config = tileConfig;
+        while (config) {
+          const row = Math.floor(segmentRow / config.facesByRow);
+          const col = Math.floor(segmentCol / config.facesByCol);
+          let angle2 = vertexPosition.angleTo(this.viewer.state.direction);
+          if (row === 0 || row === config.rows - 1) {
+            angle2 *= 2;
+          }
+          const tile = {
+            row,
+            col,
+            angle: angle2,
+            config,
+            url: null
+          };
+          const id = tileId(tile);
+          if (tilesToLoad[id]) {
+            tilesToLoad[id].angle = Math.min(tilesToLoad[id].angle, angle2);
+            break;
+          } else {
+            tile.url = panorama.tileUrl(col, row, config.level);
+            if (tile.url) {
+              tilesToLoad[id] = tile;
+              break;
+            } else {
+              config = getTileConfigByIndex(panorama, config.level - 1, this);
+            }
+          }
+        }
+      }
+    }
+    this.state.tileConfig = tileConfig;
+    this.__loadTiles(Object.values(tilesToLoad));
+  }
+  /**
+   * Loads tiles and change existing tiles priority
+   */
+  __loadTiles(tiles) {
+    this.queue.disableAllTasks();
+    tiles.forEach((tile) => {
+      const id = tileId(tile);
+      if (this.state.tiles[id]) {
+        this.queue.setPriority(id, tile.angle);
+      } else {
+        this.state.tiles[id] = true;
+        this.queue.enqueue(new Task(id, tile.angle, (task) => this.__loadTile(tile, task)));
+      }
+    });
+    this.queue.start();
+  }
+  /**
+   * Loads and draw a tile
+   */
+  __loadTile(tile, task) {
+    return this.viewer.textureLoader.loadImage(tile.url, null, this.viewer.state.textureData.cacheKey).then((image) => {
+      if (!task.isCancelled()) {
+        if (this.config.debug) {
+          image = buildDebugTexture(image, tile.config.level, tileId(tile));
+        }
+        const mipmaps = this.config.antialias && tile.config.level > 0;
+        const material = new MeshBasicMaterial({ map: utils_exports.createTexture(image, mipmaps) });
+        this.__swapMaterial(tile, material, false);
+        this.viewer.needsUpdate();
+      }
+    }).catch((err) => {
+      if (!utils_exports.isAbortError(err) && !task.isCancelled() && this.config.showErrorTile) {
+        if (!this.state.errorMaterial) {
+          this.state.errorMaterial = buildErrorMaterial();
+        }
+        this.__swapMaterial(tile, this.state.errorMaterial, true);
+        this.viewer.needsUpdate();
+      }
+    });
+  }
+  /**
+   * Applies a new texture to the faces
+   */
+  __swapMaterial(tile, material, isError) {
+    const uvs = this.state.geom.getAttribute(ATTR_UV);
+    for (let c = 0; c < tile.config.facesByCol; c++) {
+      for (let r = 0; r < tile.config.facesByRow; r++) {
+        const faceCol = tile.col * tile.config.facesByCol + c;
+        const faceRow = tile.row * tile.config.facesByRow + r;
+        const isFirstRow = faceRow === 0;
+        const isLastRow = faceRow === this.SPHERE_HORIZONTAL_SEGMENTS - 1;
+        let firstVertex;
+        if (isFirstRow) {
+          firstVertex = faceCol * NB_VERTICES_BY_SMALL_FACE;
+        } else if (isLastRow) {
+          firstVertex = this.NB_VERTICES - this.SPHERE_SEGMENTS * NB_VERTICES_BY_SMALL_FACE + faceCol * NB_VERTICES_BY_SMALL_FACE;
+        } else {
+          firstVertex = this.SPHERE_SEGMENTS * NB_VERTICES_BY_SMALL_FACE + (faceRow - 1) * this.SPHERE_SEGMENTS * NB_VERTICES_BY_FACE + faceCol * NB_VERTICES_BY_FACE;
+        }
+        if (isError && this.state.faces[firstVertex] > ERROR_LEVEL) {
+          continue;
+        }
+        if (this.state.faces[firstVertex] > tile.config.level) {
+          continue;
+        }
+        this.state.faces[firstVertex] = isError ? ERROR_LEVEL : tile.config.level;
+        const matIndex = this.state.geom.groups.find((g) => g.start === firstVertex).materialIndex;
+        this.state.materials[matIndex] = material;
+        const top = 1 - r / tile.config.facesByRow;
+        const bottom = 1 - (r + 1) / tile.config.facesByRow;
+        const left = c / tile.config.facesByCol;
+        const right = (c + 1) / tile.config.facesByCol;
+        if (isFirstRow) {
+          uvs.setXY(firstVertex, (left + right) / 2, top);
+          uvs.setXY(firstVertex + 1, left, bottom);
+          uvs.setXY(firstVertex + 2, right, bottom);
+        } else if (isLastRow) {
+          uvs.setXY(firstVertex, right, top);
+          uvs.setXY(firstVertex + 1, left, top);
+          uvs.setXY(firstVertex + 2, (left + right) / 2, bottom);
+        } else {
+          uvs.setXY(firstVertex, right, top);
+          uvs.setXY(firstVertex + 1, left, top);
+          uvs.setXY(firstVertex + 2, right, bottom);
+          uvs.setXY(firstVertex + 3, left, top);
+          uvs.setXY(firstVertex + 4, left, bottom);
+          uvs.setXY(firstVertex + 5, right, bottom);
+        }
+      }
+    }
+    uvs.needsUpdate = true;
+  }
+  __switchMesh(group) {
+    const [, tilesMesh] = meshes(group);
+    this.__cleanup();
+    this.state.materials = tilesMesh.material;
+    this.state.geom = tilesMesh.geometry;
+    if (this.config.debug) {
+      const wireframe = createWireFrame(this.state.geom);
+      this.viewer.renderer.addObject(wireframe);
+      this.viewer.renderer.setSphereCorrection(this.viewer.config.sphereCorrection, wireframe);
+    }
+    setTimeout(() => this.__refresh());
+  }
+  /**
+   * Clears loading queue, dispose all materials
+   */
+  __cleanup() {
+    this.queue.clear();
+    this.state.tiles = {};
+    this.state.faces = {};
+    this.state.materials = [];
+    this.state.inTransition = false;
+  }
+};
+_EquirectangularTilesAdapter.id = "equirectangular-tiles";
+_EquirectangularTilesAdapter.VERSION = "5.14.3";
+_EquirectangularTilesAdapter.supportsDownload = false;
+var EquirectangularTilesAdapter = _EquirectangularTilesAdapter;
+
+// src/beit-nhar-8/viewer.js
+var configResponse = await fetch(new URL("./tour-config.json", import.meta.url), {
+  cache: "no-store"
+});
+if (!configResponse.ok) {
+  throw new Error(`\u062A\u0639\u0630\u0651\u0631 \u062A\u062D\u0645\u064A\u0644 \u0625\u0639\u062F\u0627\u062F \u0627\u0644\u062C\u0648\u0644\u0629 \u0627\u0644\u0645\u0646\u0634\u0648\u0631 (${configResponse.status}).`);
+}
+var PUBLISHED_CONFIG = await configResponse.json();
+var publishedValidation = validateTourConfiguration(PUBLISHED_CONFIG);
+if (!publishedValidation.valid) {
+  throw new Error(`\u0625\u0639\u062F\u0627\u062F \u0627\u0644\u062C\u0648\u0644\u0629 \u0627\u0644\u0645\u0646\u0634\u0648\u0631 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D: ${publishedValidation.errors.join(" \xB7 ")}`);
+}
+var TOUR_SETTINGS = cloneTourConfiguration(PUBLISHED_CONFIG).tourSettings;
+var NODES = cloneTourConfiguration(PUBLISHED_CONFIG).scenes;
+var editorMode = new URLSearchParams(location.search).get("edit") === "1";
+async function prepareTiledPanoramas() {
+  if (editorMode) return;
+  await Promise.all(NODES.map(async (node) => {
+    if (!node.tiles?.manifest || !node.tiles.version) return;
+    try {
+      const response = await fetch(`${node.tiles.manifest}?v=${node.tiles.version}`, { cache: "force-cache" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const manifest = await response.json();
+      if (manifest.sceneId !== node.id || manifest.version !== node.tiles.version || manifest.sourcePath !== node.panorama || !Array.isArray(manifest.levels) || !manifest.levels.length) {
+        throw new Error("manifest mismatch");
+      }
+      node.originalPanorama = node.panorama;
+      node.panorama = {
+        baseUrl: manifest.preview,
+        levels: manifest.levels.map((level) => ({ width: level.width, cols: level.columns, rows: level.rows })),
+        tileUrl: (col, row, level) => `${manifest.tileBasePath}/level-${level}/${col}-${row}.webp`
+      };
+    } catch (error2) {
+      console.warn(`Tiles unavailable for ${node.id}; using original panorama.`, error2);
+    }
+  }));
+  for (const node of NODES) if (typeof node.panorama === "string") {
+    const original = node.panorama;
+    const width = node.panoData?.fullWidth || 2048;
+    node.originalPanorama = original;
+    node.panorama = { baseUrl: original, width, cols: 2, rows: 1, tileUrl: () => null };
+  }
+}
+await prepareTiledPanoramas();
 function prepareNodeViewSettings(node) {
   const settings = node.viewSettings;
   if (!settings) return;
@@ -34909,6 +35803,9 @@ var requestedSceneId = new URLSearchParams(location.search).get("scene");
 var startNodeId = NODES.some((node) => node.id === requestedSceneId) ? requestedSceneId : NODES[0].id;
 var viewer = new Viewer({
   container: document.querySelector("#viewer"),
+  ...editorMode ? {} : {
+    adapter: EquirectangularTilesAdapter.withConfig({ baseBlur: true, antialias: true, showErrorTile: false })
+  },
   navbar: ["zoom", "move", "fullscreen"],
   plugins: [
     VirtualTourPlugin.withConfig({
@@ -34966,7 +35863,6 @@ var viewer = new Viewer({
           }
           if (typeof angle2 === "number") {
             el.style.setProperty("--bn8-hotspot-angle", `${angle2}deg`);
-            el.style.setProperty("--bn8-hotspot-tilt", `${angle2 * 0.72}deg`);
           }
           el.setAttribute("aria-label", "\u0627\u0644\u0627\u0646\u062A\u0642\u0627\u0644 \u0625\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0645\u0634\u0647\u062F");
           return el;
@@ -34992,8 +35888,8 @@ var viewer = new Viewer({
        * تحميل فقط. يمرّر PSV القيم إلى setPanorama ويثبتها عند اكتمال التحميل.
        */
       transitionOptions: (toNode, fromNode, fromLink) => {
-        const destinationView = fromLink?.data?.destinationView;
-        const resolvedView = destinationView || toNode.initialView;
+        const destinationView = fromLink?.data?.targetView || fromLink?.data?.destinationView;
+        const resolvedView = destinationView || toNode.sceneView || toNode.initialView;
         const zoomTo = resolvedView?.zoom ?? (!destinationView ? toNode.viewSettings?.zoom?.initial : void 0);
         return {
           ...resolvedView ? { rotateTo: { yaw: resolvedView.yaw, pitch: resolvedView.pitch } } : {},
@@ -35004,6 +35900,147 @@ var viewer = new Viewer({
   ]
 });
 var tour = viewer.getPlugin(VirtualTourPlugin);
+function createSceneFilmstrip() {
+  const root = document.createElement("section");
+  root.className = "bn8-filmstrip";
+  root.dir = "rtl";
+  root.setAttribute("aria-label", "\u0645\u0634\u0627\u0647\u062F \u0627\u0644\u062C\u0648\u0644\u0629");
+  root.innerHTML = `
+    <button type="button" class="bn8-filmstrip-toggle" aria-expanded="true"
+      aria-label="\u0637\u064A \u0634\u0631\u064A\u0637 \u0627\u0644\u0645\u0634\u0627\u0647\u062F" title="\u0637\u064A \u0634\u0631\u064A\u0637 \u0627\u0644\u0645\u0634\u0627\u0647\u062F">\u2304</button>
+    <div class="bn8-filmstrip-scroller" tabindex="0" aria-label="\u0635\u0648\u0631 \u0645\u0634\u0627\u0647\u062F \u0627\u0644\u062C\u0648\u0644\u0629">
+      <div class="bn8-filmstrip-track"></div>
+    </div>`;
+  document.body.appendChild(root);
+  const toggle = root.querySelector(".bn8-filmstrip-toggle");
+  const scroller = root.querySelector(".bn8-filmstrip-scroller");
+  const track = root.querySelector(".bn8-filmstrip-track");
+  let collapsed = false;
+  let renderedOrder = "";
+  let drag = null;
+  let suppressClickUntil = 0;
+  const thumbnailRevisions = /* @__PURE__ */ new Map();
+  const orderedNodes = () => {
+    const configured = Array.isArray(TOUR_SETTINGS.filmstrip?.order) ? TOUR_SETTINGS.filmstrip.order : [];
+    const hidden = new Set(TOUR_SETTINGS.filmstrip?.hidden || []);
+    const byId = new Map(NODES.map((node) => [node.id, node]));
+    return [
+      ...configured.map((id) => byId.get(id)).filter(Boolean),
+      ...NODES.filter((node) => !configured.includes(node.id))
+    ].filter((node) => !hidden.has(node.id));
+  };
+  const visitorLabel = (node, index) => {
+    const setting = TOUR_SETTINGS.sceneNumbering;
+    if (!setting?.enabled) return node.name;
+    if (setting.prefixMode === "none") return String(index + 1);
+    const language = setting.language === "auto" ? document.documentElement.lang?.toLowerCase().startsWith("ar") ? "ar" : "en" : setting.language;
+    return `${language === "ar" ? "\u0645\u0634\u0647\u062F" : "Scene"} ${index + 1}`;
+  };
+  const renderItems = ({ force = false } = {}) => {
+    const nodes = orderedNodes();
+    const order = nodes.map((node) => node.id).join("|");
+    if (!force && order === renderedOrder) return;
+    renderedOrder = order;
+    track.innerHTML = nodes.map((node, index) => `
+      <button type="button" class="bn8-filmstrip-item" data-node-id="${node.id}"
+        aria-label="\u0627\u0646\u062A\u0642\u0644 \u0625\u0644\u0649 ${visitorLabel(node, index)}" title="${visitorLabel(node, index)}">
+        <img src="${node.thumbnail}${thumbnailRevisions.has(node.id) ? `${node.thumbnail.includes("?") ? "&" : "?"}draft-thumb=${thumbnailRevisions.get(node.id)}` : ""}" alt="" width="160" height="80"
+          loading="lazy" decoding="async" fetchpriority="low" draggable="false">
+        <span>${visitorLabel(node, index)}</span>
+      </button>`).join("");
+  };
+  const updateActive = ({ immediate = false } = {}) => {
+    const currentId = tour.getCurrentNode()?.id;
+    const items = track.querySelectorAll(".bn8-filmstrip-item");
+    let active = null;
+    items.forEach((item) => {
+      const isActive = item.dataset.nodeId === currentId;
+      item.classList.toggle("is-active", isActive);
+      item.setAttribute("aria-current", isActive ? "true" : "false");
+      if (isActive) active = item;
+    });
+    if (active && !collapsed) {
+      active.scrollIntoView({
+        behavior: immediate ? "auto" : "smooth",
+        block: "nearest",
+        inline: "center"
+      });
+    }
+  };
+  const update = ({ immediate = false, refreshThumbnails = false, refreshThumbnailId = null } = {}) => {
+    const enabled = TOUR_SETTINGS.filmstrip?.enabled !== false;
+    root.hidden = !enabled;
+    if (!enabled) return;
+    if (refreshThumbnailId) thumbnailRevisions.set(refreshThumbnailId, (thumbnailRevisions.get(refreshThumbnailId) || 0) + 1);
+    renderItems({ force: refreshThumbnails || !!refreshThumbnailId });
+    updateActive({ immediate });
+  };
+  toggle.addEventListener("click", () => {
+    collapsed = !collapsed;
+    root.classList.toggle("is-collapsed", collapsed);
+    toggle.textContent = collapsed ? "\u2303" : "\u2304";
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.setAttribute("aria-label", collapsed ? "\u0641\u062A\u062D \u0634\u0631\u064A\u0637 \u0627\u0644\u0645\u0634\u0627\u0647\u062F" : "\u0637\u064A \u0634\u0631\u064A\u0637 \u0627\u0644\u0645\u0634\u0627\u0647\u062F");
+    toggle.title = collapsed ? "\u0641\u062A\u062D \u0634\u0631\u064A\u0637 \u0627\u0644\u0645\u0634\u0627\u0647\u062F" : "\u0637\u064A \u0634\u0631\u064A\u0637 \u0627\u0644\u0645\u0634\u0627\u0647\u062F";
+    if (!collapsed) updateActive({ immediate: true });
+  });
+  track.addEventListener("click", (event) => {
+    if (performance.now() < suppressClickUntil) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const item = event.target.closest(".bn8-filmstrip-item");
+    if (!item) return;
+    const nodeId = item.dataset.nodeId;
+    if (!nodeId || nodeId === tour.getCurrentNode()?.id) return;
+    Promise.resolve(tour.setCurrentNode(nodeId, null, null)).catch((error2) => {
+      console.warn("\u062A\u0639\u0630\u0651\u0631 \u0627\u0644\u0627\u0646\u062A\u0642\u0627\u0644 \u0645\u0646 \u0634\u0631\u064A\u0637 \u0627\u0644\u0645\u0634\u0627\u0647\u062F.", error2);
+    });
+  });
+  scroller.addEventListener("wheel", (event) => {
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    scroller.scrollLeft += event.deltaY;
+    event.preventDefault();
+  }, { passive: false });
+  scroller.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "mouse" || event.button !== 0) return;
+    drag = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      scrollLeft: scroller.scrollLeft,
+      moved: false
+    };
+  });
+  scroller.addEventListener("pointermove", (event) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    const delta = event.clientX - drag.x;
+    if (!drag.moved && Math.hypot(delta, event.clientY - drag.y) > 8) {
+      drag.moved = true;
+      scroller.setPointerCapture(event.pointerId);
+    }
+    if (drag.moved) {
+      scroller.classList.add("is-dragging");
+      scroller.scrollLeft = drag.scrollLeft - delta;
+      event.preventDefault();
+    }
+  });
+  const stopDrag = (event) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    if (drag.moved) suppressClickUntil = performance.now() + 300;
+    drag = null;
+    scroller.classList.remove("is-dragging");
+    if (scroller.hasPointerCapture(event.pointerId)) scroller.releasePointerCapture(event.pointerId);
+  };
+  scroller.addEventListener("pointerup", stopDrag);
+  scroller.addEventListener("pointercancel", stopDrag);
+  tour.addEventListener("node-changed", () => updateActive());
+  viewer.addEventListener("ready", () => update({ immediate: true }));
+  update({ immediate: true });
+  return { root, update, updateActive };
+}
+var sceneFilmstrip = createSceneFilmstrip();
 function createNadirCover() {
   const geometry = new CircleGeometry(1, 96);
   const material = new MeshBasicMaterial({
@@ -35239,13 +36276,15 @@ tour.addEventListener("node-changed", () => {
   }
 });
 if (new URLSearchParams(location.search).get("edit") === "1") {
-  import("./chunks/arrow-editor-QUBWISFU.js").then(({ initArrowEditor }) => {
+  import("./chunks/arrow-editor-HLUTNSUF.js").then(({ initArrowEditor }) => {
     initArrowEditor({
       viewer,
       tour,
       nodes: NODES,
       tourSettings: TOUR_SETTINGS,
-      nadirCover
+      nadirCover,
+      sceneFilmstrip,
+      publishedConfig: PUBLISHED_CONFIG
     });
   });
 }
@@ -35270,6 +36309,13 @@ three/build/three.module.js:
 @photo-sphere-viewer/virtual-tour-plugin/index.module.js:
   (*!
    * Photo Sphere Viewer / Virtual Tour Plugin 5.14.3
+   * @copyright 2015-2026 Damien "Mistic" Sorel
+   * @licence MIT (https://opensource.org/licenses/MIT)
+   *)
+
+@photo-sphere-viewer/equirectangular-tiles-adapter/index.module.js:
+  (*!
+   * Photo Sphere Viewer / Equirectangular Tiles Adapter 5.14.3
    * @copyright 2015-2026 Damien "Mistic" Sorel
    * @licence MIT (https://opensource.org/licenses/MIT)
    *)

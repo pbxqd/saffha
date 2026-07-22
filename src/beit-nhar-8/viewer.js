@@ -1,5 +1,6 @@
 import { Viewer } from "@photo-sphere-viewer/core";
 import { VirtualTourPlugin } from "@photo-sphere-viewer/virtual-tour-plugin";
+import { EquirectangularTilesAdapter } from "@photo-sphere-viewer/equirectangular-tiles-adapter";
 import {
   CanvasTexture,
   CircleGeometry,
@@ -14,57 +15,61 @@ import "@photo-sphere-viewer/core/index.css";
 import "@photo-sphere-viewer/virtual-tour-plugin/index.css";
 
 import "./nav-hotspot.css";
+import {
+  cloneTourConfiguration,
+  validateTourConfiguration,
+} from "./tour-config.js";
 
-const imageBase = "/images/beit-nhar-8/test";
+/* tour-config.json هو المصدر المنشور الوحيد. يبقى ملفًا ثابتًا صالحًا للنشر؛
+ * localStorage خاص بمسودة المحرر ولا يقرأه الزائر العادي إطلاقًا. */
+const configResponse = await fetch(new URL("./tour-config.json", import.meta.url), {
+  cache: "no-store",
+});
+if (!configResponse.ok) {
+  throw new Error(`تعذّر تحميل إعداد الجولة المنشور (${configResponse.status}).`);
+}
+const PUBLISHED_CONFIG = await configResponse.json();
+const publishedValidation = validateTourConfiguration(PUBLISHED_CONFIG);
+if (!publishedValidation.valid) {
+  throw new Error(`إعداد الجولة المنشور غير صالح: ${publishedValidation.errors.join(" · ")}`);
+}
+const TOUR_SETTINGS = cloneTourConfiguration(PUBLISHED_CONFIG).tourSettings;
+const NODES = cloneTourConfiguration(PUBLISHED_CONFIG).scenes;
+const editorMode = new URLSearchParams(location.search).get("edit") === "1";
 
-/* إعداد مشترك مع المحرر ويُضمّن في التصدير. يبقى الغطاء معطّلًا حتى يختار
- * المستخدم تفعيله ثم يلصق الإعداد المصدّر في هذا المصدر. */
-const TOUR_SETTINGS = {
-  nadirCover: {
-    enabled: false,
-    diameter: 24,
-    mode: "solid",
-    color: "#000000",
-    blurStrength: 12,
-    feather: 8,
-  },
-};
+async function prepareTiledPanoramas() {
+  if (editorMode) return;
+  await Promise.all(NODES.map(async (node) => {
+    if (!node.tiles?.manifest || !node.tiles.version) return;
+    try {
+      const response = await fetch(`${node.tiles.manifest}?v=${node.tiles.version}`, { cache: "force-cache" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const manifest = await response.json();
+      if (manifest.sceneId !== node.id || manifest.version !== node.tiles.version ||
+          manifest.sourcePath !== node.panorama || !Array.isArray(manifest.levels) || !manifest.levels.length) {
+        throw new Error("manifest mismatch");
+      }
+      node.originalPanorama = node.panorama;
+      node.panorama = {
+        baseUrl: manifest.preview,
+        levels: manifest.levels.map((level) => ({ width: level.width, cols: level.columns, rows: level.rows })),
+        tileUrl: (col, row, level) => `${manifest.tileBasePath}/level-${level}/${col}-${row}.webp`,
+      };
+    } catch (error) {
+      console.warn(`Tiles unavailable for ${node.id}; using original panorama.`, error);
+    }
+  }));
+  // A PSV viewer has one adapter. Original-only scenes are represented as a
+  // base panorama with no tile URLs, preserving mixed tiled/fallback tours.
+  for (const node of NODES) if (typeof node.panorama === "string") {
+    const original = node.panorama;
+    const width = node.panoData?.fullWidth || 2048;
+    node.originalPanorama = original;
+    node.panorama = { baseUrl: original, width, cols: 2, rows: 1, tileUrl: () => null };
+  }
+}
 
-/* ---------------------------------------------------------------------------
- * تعريف الجولة — المصدر الوحيد لبيانات المشاهد والروابط.
- * كل مشهد يدعم صفر أو رابطًا واحدًا أو عدة روابط في مصفوفة links.
- * استخدم وضع التحرير (‎?edit=1‎) لاستخراج قيم yaw/pitch بدل تخمينها.
- * ------------------------------------------------------------------------- */
-const NODES = [
-  {
-    id: "scene-1",
-    name: "المشهد الأول",
-    panorama: `${imageBase}/scene-1.jpg`,
-    links: [
-      {
-        nodeId: "scene-2",
-        position: {
-          yaw: "300deg",
-          pitch: "-5deg",
-        },
-      },
-    ],
-  },
-  {
-    id: "scene-2",
-    name: "المشهد الثاني",
-    panorama: `${imageBase}/scene-2.jpg`,
-    links: [
-      {
-        nodeId: "scene-1",
-        position: {
-          yaw: "180.78deg",
-          pitch: "-21.82deg",
-        },
-      },
-    ],
-  },
-];
+await prepareTiledPanoramas();
 
 function prepareNodeViewSettings(node) {
   const settings = node.viewSettings;
@@ -102,6 +107,10 @@ const startNodeId = NODES.some((node) => node.id === requestedSceneId)
 
 const viewer = new Viewer({
   container: document.querySelector("#viewer"),
+
+  ...(editorMode ? {} : {
+    adapter: EquirectangularTilesAdapter.withConfig({ baseBlur: true, antialias: true, showErrorTile: false }),
+  }),
 
   navbar: ["zoom", "move", "fullscreen"],
 
@@ -163,7 +172,6 @@ const viewer = new Viewer({
           }
           if (typeof angle === "number") {
             el.style.setProperty("--bn8-hotspot-angle", `${angle}deg`);
-            el.style.setProperty("--bn8-hotspot-tilt", `${angle * 0.72}deg`);
           }
           el.setAttribute("aria-label", "الانتقال إلى هذا المشهد");
           return el;
@@ -193,8 +201,8 @@ const viewer = new Viewer({
       transitionOptions: (toNode, fromNode, fromLink) => {
         /* destinationView يلغي initialView بالكامل. عند غيابه نعيد تطبيق
          * yaw/pitch/zoom للمشهد الهدف حتى بعد التنقل ذهابًا وإيابًا. */
-        const destinationView = fromLink?.data?.destinationView;
-        const resolvedView = destinationView || toNode.initialView;
+        const destinationView = fromLink?.data?.targetView || fromLink?.data?.destinationView;
+        const resolvedView = destinationView || toNode.sceneView || toNode.initialView;
         const zoomTo = resolvedView?.zoom ??
           (!destinationView ? toNode.viewSettings?.zoom?.initial : undefined);
         return {
@@ -209,6 +217,169 @@ const viewer = new Viewer({
 });
 
 const tour = viewer.getPlugin(VirtualTourPlugin);
+
+function createSceneFilmstrip() {
+  const root = document.createElement("section");
+  root.className = "bn8-filmstrip";
+  root.dir = "rtl";
+  root.setAttribute("aria-label", "مشاهد الجولة");
+  root.innerHTML = `
+    <button type="button" class="bn8-filmstrip-toggle" aria-expanded="true"
+      aria-label="طي شريط المشاهد" title="طي شريط المشاهد">⌄</button>
+    <div class="bn8-filmstrip-scroller" tabindex="0" aria-label="صور مشاهد الجولة">
+      <div class="bn8-filmstrip-track"></div>
+    </div>`;
+  document.body.appendChild(root);
+
+  const toggle = root.querySelector(".bn8-filmstrip-toggle");
+  const scroller = root.querySelector(".bn8-filmstrip-scroller");
+  const track = root.querySelector(".bn8-filmstrip-track");
+  let collapsed = false;
+  let renderedOrder = "";
+  let drag = null;
+  let suppressClickUntil = 0;
+  const thumbnailRevisions = new Map();
+
+  const orderedNodes = () => {
+    const configured = Array.isArray(TOUR_SETTINGS.filmstrip?.order)
+      ? TOUR_SETTINGS.filmstrip.order
+      : [];
+    const hidden = new Set(TOUR_SETTINGS.filmstrip?.hidden || []);
+    const byId = new Map(NODES.map((node) => [node.id, node]));
+    return [
+      ...configured.map((id) => byId.get(id)).filter(Boolean),
+      ...NODES.filter((node) => !configured.includes(node.id)),
+    ].filter((node) => !hidden.has(node.id));
+  };
+
+  const visitorLabel = (node, index) => {
+    const setting = TOUR_SETTINGS.sceneNumbering;
+    if (!setting?.enabled) return node.name;
+    if (setting.prefixMode === "none") return String(index + 1);
+    const language = setting.language === "auto"
+      ? (document.documentElement.lang?.toLowerCase().startsWith("ar") ? "ar" : "en")
+      : setting.language;
+    return `${language === "ar" ? "مشهد" : "Scene"} ${index + 1}`;
+  };
+
+  const renderItems = ({ force = false } = {}) => {
+    const nodes = orderedNodes();
+    const order = nodes.map((node) => node.id).join("|");
+    if (!force && order === renderedOrder) return;
+    renderedOrder = order;
+    track.innerHTML = nodes.map((node, index) => `
+      <button type="button" class="bn8-filmstrip-item" data-node-id="${node.id}"
+        aria-label="انتقل إلى ${visitorLabel(node, index)}" title="${visitorLabel(node, index)}">
+        <img src="${node.thumbnail}${thumbnailRevisions.has(node.id) ? `${node.thumbnail.includes("?") ? "&" : "?"}draft-thumb=${thumbnailRevisions.get(node.id)}` : ""}" alt="" width="160" height="80"
+          loading="lazy" decoding="async" fetchpriority="low" draggable="false">
+        <span>${visitorLabel(node, index)}</span>
+      </button>`).join("");
+  };
+
+  const updateActive = ({ immediate = false } = {}) => {
+    const currentId = tour.getCurrentNode()?.id;
+    const items = track.querySelectorAll(".bn8-filmstrip-item");
+    let active = null;
+    items.forEach((item) => {
+      const isActive = item.dataset.nodeId === currentId;
+      item.classList.toggle("is-active", isActive);
+      item.setAttribute("aria-current", isActive ? "true" : "false");
+      if (isActive) active = item;
+    });
+    if (active && !collapsed) {
+      active.scrollIntoView({
+        behavior: immediate ? "auto" : "smooth",
+        block: "nearest",
+        inline: "center",
+      });
+    }
+  };
+
+  const update = ({ immediate = false, refreshThumbnails = false, refreshThumbnailId = null } = {}) => {
+    const enabled = TOUR_SETTINGS.filmstrip?.enabled !== false;
+    root.hidden = !enabled;
+    if (!enabled) return;
+    if (refreshThumbnailId) thumbnailRevisions.set(refreshThumbnailId, (thumbnailRevisions.get(refreshThumbnailId) || 0) + 1);
+    renderItems({ force: refreshThumbnails || !!refreshThumbnailId });
+    updateActive({ immediate });
+  };
+
+  toggle.addEventListener("click", () => {
+    collapsed = !collapsed;
+    root.classList.toggle("is-collapsed", collapsed);
+    toggle.textContent = collapsed ? "⌃" : "⌄";
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.setAttribute("aria-label", collapsed ? "فتح شريط المشاهد" : "طي شريط المشاهد");
+    toggle.title = collapsed ? "فتح شريط المشاهد" : "طي شريط المشاهد";
+    if (!collapsed) updateActive({ immediate: true });
+  });
+
+  track.addEventListener("click", (event) => {
+    if (performance.now() < suppressClickUntil) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const item = event.target.closest(".bn8-filmstrip-item");
+    if (!item) return;
+    const nodeId = item.dataset.nodeId;
+    if (!nodeId || nodeId === tour.getCurrentNode()?.id) return;
+    /* لا نمرر fromLink عمدًا: النقر على المصغّر دخول مباشر، لذلك يطبّق
+     * transitionOptions العرض الابتدائي للمشهد ولا يلمس destinationView. */
+    Promise.resolve(tour.setCurrentNode(nodeId, null, null)).catch((error) => {
+      console.warn("تعذّر الانتقال من شريط المشاهد.", error);
+    });
+  });
+
+  scroller.addEventListener("wheel", (event) => {
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    scroller.scrollLeft += event.deltaY;
+    event.preventDefault();
+  }, { passive: false });
+
+  scroller.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "mouse" || event.button !== 0) return;
+    /* أخذ pointer capture عند النقر العادي قد يعيد توجيه click إلى
+     * scroller بدل زر المصغّر. لا نأخذه إلا بعد بدء سحب حقيقي. */
+    drag = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      scrollLeft: scroller.scrollLeft,
+      moved: false,
+    };
+  });
+  scroller.addEventListener("pointermove", (event) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    const delta = event.clientX - drag.x;
+    if (!drag.moved && Math.hypot(delta, event.clientY - drag.y) > 8) {
+      drag.moved = true;
+      scroller.setPointerCapture(event.pointerId);
+    }
+    if (drag.moved) {
+      scroller.classList.add("is-dragging");
+      scroller.scrollLeft = drag.scrollLeft - delta;
+      event.preventDefault();
+    }
+  });
+  const stopDrag = (event) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    if (drag.moved) suppressClickUntil = performance.now() + 300;
+    drag = null;
+    scroller.classList.remove("is-dragging");
+    if (scroller.hasPointerCapture(event.pointerId)) scroller.releasePointerCapture(event.pointerId);
+  };
+  scroller.addEventListener("pointerup", stopDrag);
+  scroller.addEventListener("pointercancel", stopDrag);
+
+  tour.addEventListener("node-changed", () => updateActive());
+  viewer.addEventListener("ready", () => update({ immediate: true }));
+  update({ immediate: true });
+
+  return { root, update, updateActive };
+}
+
+const sceneFilmstrip = createSceneFilmstrip();
 
 function createNadirCover() {
   const geometry = new CircleGeometry(1, 96);
@@ -473,6 +644,8 @@ if (new URLSearchParams(location.search).get("edit") === "1") {
       nodes: NODES,
       tourSettings: TOUR_SETTINGS,
       nadirCover,
+      sceneFilmstrip,
+      publishedConfig: PUBLISHED_CONFIG,
     });
   });
 }

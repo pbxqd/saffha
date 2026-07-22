@@ -1,0 +1,381 @@
+{
+  "version": 1,
+  "tourSettings": {
+    "filmstrip": {
+      "enabled": true,
+      "hidden": [],
+      "order": [
+        "scene-1",
+        "scene-2",
+        "img-20260621-185950-00-044",
+        "img-20260621-184121-00-024",
+        "img-20260621-183823-00-020-2",
+        "img-20260621-184719-00-030",
+        "img-20260621-185150-00-036",
+        "img-20260621-185737-00-040",
+        "img-20260621-185817-00-041"
+      ]
+    },
+    "nadirCover": {
+      "enabled": true,
+      "diameter": 29,
+      "mode": "solid",
+      "color": "#887B7B",
+      "blurStrength": 26,
+      "feather": 40
+    }
+  },
+  "scenes": [
+    {
+      "id": "scene-1",
+      "name": "المشهد الأول",
+      "panorama": "/images/beit-nhar-8/test/scene-1.jpg",
+      "thumbnail": "/images/beit-nhar-8/test/thumbnails/scene-1.jpg",
+      "initialView": {
+        "yaw": "63.56deg",
+        "pitch": "10.22deg",
+        "zoom": 100
+      },
+      "viewSettings": {
+        "zoom": {
+          "initial": 0,
+          "min": 0,
+          "max": 100
+        },
+        "pitchLimit": {
+          "enabled": false,
+          "up": 54,
+          "down": 54
+        },
+        "levelCorrection": {
+          "pitch": 0,
+          "roll": 0
+        },
+        "verticalAlign": 0
+      },
+      "links": [
+        {
+          "nodeId": "scene-2",
+          "position": {
+            "yaw": "354.1deg",
+            "pitch": "-23.63deg"
+          },
+          "data": {
+            "hotspotStyle": "filled",
+            "hotspotSize": 65,
+            "hotspotGround": true,
+            "hotspotOrientation": "angled",
+            "hotspotAngle": 67
+          }
+        },
+        {
+          "nodeId": "img-20260621-184121-00-024",
+          "position": {
+            "yaw": "103.43deg",
+            "pitch": "-14.4deg"
+          },
+          "data": {
+            "hotspotId": "hotspot-mrvzzghq-4",
+            "hotspotStyle": "filled",
+            "hotspotSize": 34,
+            "hotspotGround": true,
+            "hotspotOrientation": "vertical",
+            "hotspotAngle": 0
+          }
+        },
+        {
+          "nodeId": "img-20260621-184121-00-024",
+          "position": {
+            "yaw": "102.2deg",
+            "pitch": "-14.7deg"
+          },
+          "data": {
+            "hotspotId": "hotspot-mrvzzw5t-6",
+            "hotspotStyle": "filled",
+            "hotspotSize": 34,
+            "hotspotGround": true,
+            "hotspotOrientation": "vertical",
+            "hotspotAngle": 0
+          }
+        },
+        {
+          "nodeId": "img-20260621-184121-00-024",
+          "position": {
+            "yaw": "104.84deg",
+            "pitch": "-18.19deg"
+          },
+          "data": {
+            "hotspotId": "hotspot-mrvzzx1l-7",
+            "hotspotStyle": "filled",
+            "hotspotSize": 34,
+            "hotspotGround": true,
+            "hotspotOrientation": "vertical",
+            "hotspotAngle": 0
+          }
+        },
+        {
+          "nodeId": "img-20260621-184121-00-024",
+          "position": {
+            "yaw": "99.94deg",
+            "pitch": "-18.31deg"
+          },
+          "data": {
+            "hotspotId": "hotspot-mrvzzze4-9",
+            "hotspotStyle": "filled",
+            "hotspotSize": 34,
+            "hotspotGround": true,
+            "hotspotOrientation": "vertical",
+            "hotspotAngle": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "scene-2",
+      "name": "المشهد الثاني",
+      "panorama": "/images/beit-nhar-8/test/scene-2.jpg",
+      "thumbnail": "/images/beit-nhar-8/test/thumbnails/scene-2.jpg",
+      "initialView": {
+        "yaw": "223.93deg",
+        "pitch": "-10.54deg",
+        "zoom": 10
+      },
+      "viewSettings": {
+        "zoom": {
+          "initial": 10,
+          "min": 0,
+          "max": 100
+        },
+        "pitchLimit": {
+          "enabled": false,
+          "up": 90,
+          "down": 90
+        },
+        "levelCorrection": {
+          "pitch": 0,
+          "roll": 0
+        },
+        "verticalAlign": 0
+      },
+      "links": [
+        {
+          "nodeId": "scene-1",
+          "position": {
+            "yaw": "180.78deg",
+            "pitch": "-21.82deg"
+          },
+          "data": {
+            "hotspotStyle": "filled",
+            "hotspotSize": 67,
+            "hotspotGround": true,
+            "hotspotOrientation": "angled",
+            "hotspotAngle": 55
+          }
+        }
+      ]
+    },
+    {
+      "id": "img-20260621-185950-00-044",
+      "name": "IMG 20260621 185950 00 044",
+      "panorama": "/images/beit-nhar-8/test/IMG_20260621_185950_00_044.jpg",
+      "thumbnail": "/images/beit-nhar-8/test/thumbnails/IMG_20260621_185950_00_044.jpg",
+      "initialView": {
+        "yaw": "0deg",
+        "pitch": "0deg",
+        "zoom": 50
+      },
+      "viewSettings": {
+        "zoom": {
+          "initial": 50,
+          "min": 0,
+          "max": 100
+        },
+        "pitchLimit": {
+          "enabled": false,
+          "up": 90,
+          "down": 90
+        },
+        "levelCorrection": {
+          "pitch": 0,
+          "roll": 0
+        },
+        "verticalAlign": 0
+      },
+      "links": []
+    },
+    {
+      "id": "img-20260621-184121-00-024",
+      "name": "IMG 20260621 184121 00 024",
+      "panorama": "/images/beit-nhar-8/panoramas/IMG_20260621_184121_00_024.jpg",
+      "thumbnail": "/images/beit-nhar-8/thumbnails/IMG_20260621_184121_00_024.jpg",
+      "initialView": {
+        "yaw": "0deg",
+        "pitch": "0deg",
+        "zoom": 50
+      },
+      "viewSettings": {
+        "zoom": {
+          "initial": 50,
+          "min": 0,
+          "max": 100
+        },
+        "pitchLimit": {
+          "enabled": false,
+          "up": 90,
+          "down": 90
+        },
+        "levelCorrection": {
+          "pitch": 0,
+          "roll": 0
+        },
+        "verticalAlign": 0
+      },
+      "links": []
+    },
+    {
+      "id": "img-20260621-183823-00-020-2",
+      "name": "IMG 20260621 183823 00 020(2)",
+      "panorama": "/images/beit-nhar-8/test/IMG_20260621_183823_00_020(2).jpg",
+      "thumbnail": "/images/beit-nhar-8/test/thumbnails/IMG_20260621_183823_00_020(2).jpg",
+      "initialView": {
+        "yaw": "0deg",
+        "pitch": "0deg",
+        "zoom": 50
+      },
+      "viewSettings": {
+        "zoom": {
+          "initial": 50,
+          "min": 0,
+          "max": 100
+        },
+        "pitchLimit": {
+          "enabled": false,
+          "up": 90,
+          "down": 90
+        },
+        "levelCorrection": {
+          "pitch": 0,
+          "roll": 0
+        },
+        "verticalAlign": 0
+      },
+      "links": []
+    },
+    {
+      "id": "img-20260621-184719-00-030",
+      "name": "IMG 20260621 184719 00 030",
+      "panorama": "/images/beit-nhar-8/test/IMG_20260621_184719_00_030.jpg",
+      "thumbnail": "/images/beit-nhar-8/test/thumbnails/IMG_20260621_184719_00_030.jpg",
+      "initialView": {
+        "yaw": "0deg",
+        "pitch": "0deg",
+        "zoom": 50
+      },
+      "viewSettings": {
+        "zoom": {
+          "initial": 50,
+          "min": 0,
+          "max": 100
+        },
+        "pitchLimit": {
+          "enabled": false,
+          "up": 90,
+          "down": 90
+        },
+        "levelCorrection": {
+          "pitch": 0,
+          "roll": 0
+        },
+        "verticalAlign": 0
+      },
+      "links": []
+    },
+    {
+      "id": "img-20260621-185150-00-036",
+      "name": "IMG 20260621 185150 00 036",
+      "panorama": "/images/beit-nhar-8/test/IMG_20260621_185150_00_036.jpg",
+      "thumbnail": "/images/beit-nhar-8/test/thumbnails/IMG_20260621_185150_00_036.jpg",
+      "initialView": {
+        "yaw": "0deg",
+        "pitch": "0deg",
+        "zoom": 50
+      },
+      "viewSettings": {
+        "zoom": {
+          "initial": 50,
+          "min": 0,
+          "max": 100
+        },
+        "pitchLimit": {
+          "enabled": false,
+          "up": 90,
+          "down": 90
+        },
+        "levelCorrection": {
+          "pitch": 0,
+          "roll": 0
+        },
+        "verticalAlign": 0
+      },
+      "links": []
+    },
+    {
+      "id": "img-20260621-185737-00-040",
+      "name": "IMG 20260621 185737 00 040",
+      "panorama": "/images/beit-nhar-8/test/IMG_20260621_185737_00_040.jpg",
+      "thumbnail": "/images/beit-nhar-8/test/thumbnails/IMG_20260621_185737_00_040.jpg",
+      "initialView": {
+        "yaw": "0deg",
+        "pitch": "0deg",
+        "zoom": 50
+      },
+      "viewSettings": {
+        "zoom": {
+          "initial": 50,
+          "min": 0,
+          "max": 100
+        },
+        "pitchLimit": {
+          "enabled": false,
+          "up": 90,
+          "down": 90
+        },
+        "levelCorrection": {
+          "pitch": 0,
+          "roll": 0
+        },
+        "verticalAlign": 0
+      },
+      "links": []
+    },
+    {
+      "id": "img-20260621-185817-00-041",
+      "name": "IMG 20260621 185817 00 041",
+      "panorama": "/images/beit-nhar-8/test/IMG_20260621_185817_00_041.jpg",
+      "thumbnail": "/images/beit-nhar-8/test/thumbnails/IMG_20260621_185817_00_041.jpg",
+      "initialView": {
+        "yaw": "0deg",
+        "pitch": "0deg",
+        "zoom": 50
+      },
+      "viewSettings": {
+        "zoom": {
+          "initial": 50,
+          "min": 0,
+          "max": 100
+        },
+        "pitchLimit": {
+          "enabled": false,
+          "up": 90,
+          "down": 90
+        },
+        "levelCorrection": {
+          "pitch": 0,
+          "roll": 0
+        },
+        "verticalAlign": 0
+      },
+      "links": []
+    }
+  ]
+}

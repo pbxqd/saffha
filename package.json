@@ -7,5 +7,15 @@
   "scripts": {
     "dev": "node dev.js",
     "build": "node build.js"
+  },
+  "dependencies": {
+    "@photo-sphere-viewer/core": "^5.14.3",
+    "@photo-sphere-viewer/equirectangular-tiles-adapter": "^5.14.3",
+    "@photo-sphere-viewer/virtual-tour-plugin": "^5.14.3",
+    "sharp": "^0.34.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.1",
+    "typescript": "^7.0.2"
   }
 }
