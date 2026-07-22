@@ -267,17 +267,20 @@ async function walkImages(directory) {
 async function describeImage(file) {
   const thumbnailFile = thumbnailFileFor(file);
   try {
-    const metadata = await imageMetadata(file);
+    const [metadata, fileStats] = await Promise.all([imageMetadata(file), stat(file)]);
     return {
       url: toPublicImageUrl(file),
       name: path.basename(file),
       thumbnail: toPublicImageUrl(thumbnailFile),
       hasThumbnail: existsSync(thumbnailFile),
       ...metadata,
+      size: fileStats.size,
+      modifiedAt: fileStats.mtime.toISOString(),
       valid: true,
     };
   } catch (error) {
-    return { url: toPublicImageUrl(file), name: path.basename(file), valid: false, error: error.message };
+    const fileStats = await stat(file).catch(() => null);
+    return { url: toPublicImageUrl(file), name: path.basename(file), size: fileStats?.size, modifiedAt: fileStats?.mtime?.toISOString(), valid: false, error: error.message };
   }
 }
 

@@ -27,6 +27,40 @@ const SCENE_SETTINGS_KEY = "saffha:beit-nhar-8:scene-settings";
 const NADIR_SETTINGS_KEY = "saffha:beit-nhar-8:nadir-cover";
 const FILMSTRIP_SETTINGS_KEY = "saffha:beit-nhar-8:filmstrip";
 const DRAFT_CONFIG_KEY = "saffha:beit-nhar-8:draft-config-v1";
+const EDITOR_ACCORDION_KEY = "saffha:beit-nhar-8:editor-accordion-v1";
+const EDITOR_TAB_KEY = "saffha:beit-nhar-8:editor-tab-v1";
+const EDITOR_WIDTH_KEY = "saffha:beit-nhar-8:editor-width-v1";
+const EDITOR_COLLAPSED_KEY = "saffha:beit-nhar-8:editor-collapsed-v1";
+const EDITOR_WIDTH_DEFAULT = 380;
+const EDITOR_WIDTH_MIN = 320;
+const EDITOR_WIDTH_MAX = 560;
+const EDITOR_COLLAPSED_WIDTH = 52;
+const EDITOR_DOCK_BREAKPOINT = 1040;
+const EDITOR_MIN_VIEWER_WIDTH = 640;
+
+const ACCORDION_SECTIONS = [
+  { id: "publish", label: "النشر والفحص", open: true },
+  { id: "validation", label: "التحقق من الجولة", open: true },
+  { id: "connectivity", label: "ترابط المشاهد", open: true },
+  { id: "current-scene", label: "المشهد الحالي", open: true },
+  { id: "hotspots", label: "النقاط التفاعلية", open: true },
+  { id: "appearance", label: "مظهر النقطة", open: true },
+  { id: "destination", label: "الوجهة واتجاه الوصول", open: true },
+  { id: "scene-view", label: "إعدادات عرض المشهد", open: true },
+  { id: "thumbnail", label: "صورة الشريط السفلي", open: true },
+  { id: "filmstrip", label: "الشريط السفلي وترقيم المشاهد", open: true },
+  { id: "tiles", label: "Tiles", open: true },
+  { id: "images", label: "الصور والمشاهد", open: true },
+  { id: "nadir", label: "غطاء أسفل الصورة", open: true },
+  { id: "technical", label: "أدوات تقنية", open: true },
+];
+
+const EDITOR_TABS = [
+  { id: "edit", label: "التحرير", sections: ["current-scene", "hotspots", "destination", "appearance"] },
+  { id: "scenes", label: "المشاهد", sections: ["scene-view", "thumbnail", "filmstrip", "nadir"] },
+  { id: "assets", label: "الصور والملفات", sections: ["tiles", "images"] },
+  { id: "inspection", label: "الفحص", sections: ["publish", "validation", "connectivity", "technical"] },
+];
 
 const DEFAULT_SCENE_SETTINGS = Object.freeze({
   zoom: { initial: 50, min: 0, max: 100 },
@@ -744,6 +778,202 @@ function loadStyles() {
   document.head.appendChild(link);
 }
 
+function loadAccordionState() {
+  try {
+    const value = JSON.parse(localStorage.getItem(EDITOR_ACCORDION_KEY) || "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+function organiseAccordionSections(panel) {
+  const body = panel.querySelector(".ae-body");
+  const saved = loadAccordionState();
+  const savedKeys = new Set(Object.entries(saved)
+    .filter(([, value]) => typeof value === "boolean")
+    .map(([key]) => key));
+  const definitions = new Map(ACCORDION_SECTIONS.map((section) => [section.id, section]));
+  const sections = new Map();
+  const requiredOpenCounts = new Map();
+  let currentPanel = null;
+
+  for (const node of [...body.children]) {
+    const sectionId = node.dataset.sectionStart;
+    if (sectionId) {
+      const definition = definitions.get(sectionId);
+      if (!definition) continue;
+      let section = sections.get(sectionId);
+      if (!section) {
+        section = document.createElement("section");
+        section.className = "ae-accordion";
+        section.dataset.section = sectionId;
+        const heading = document.createElement("h2");
+        heading.className = "ae-accordion-heading";
+        const button = document.createElement("button");
+        const content = document.createElement("div");
+        button.type = "button";
+        button.className = "ae-accordion-toggle";
+        button.id = `ae-section-${sectionId}-toggle`;
+        button.setAttribute("aria-controls", `ae-section-${sectionId}-content`);
+        button.innerHTML = `<span class="ae-accordion-label">${definition.label}</span><span class="ae-accordion-summary" aria-hidden="true"></span><span class="ae-accordion-indicator" aria-hidden="true"></span>`;
+        content.className = "ae-accordion-content";
+        content.id = `ae-section-${sectionId}-content`;
+        content.setAttribute("role", "region");
+        content.setAttribute("aria-labelledby", button.id);
+        heading.appendChild(button);
+        section.append(heading, content);
+        body.insertBefore(section, node);
+        sections.set(sectionId, { root: section, button, content });
+      }
+      currentPanel = sections.get(sectionId).content;
+      if (node.classList.contains("ae-sep")) node.remove();
+      else currentPanel.appendChild(node);
+      continue;
+    }
+    if (currentPanel) currentPanel.appendChild(node);
+  }
+
+  const setOpen = (sectionId, open, { persist = true } = {}) => {
+    const section = sections.get(sectionId);
+    if (!section) return;
+    if (persist) {
+      saved[sectionId] = !!open;
+      try { localStorage.setItem(EDITOR_ACCORDION_KEY, JSON.stringify(saved)); } catch { /* UI state is optional. */ }
+      savedKeys.add(sectionId);
+    }
+    const visiblyOpen = (requiredOpenCounts.get(sectionId) || 0) > 0 || !!open;
+    section.button.setAttribute("aria-expanded", String(visiblyOpen));
+    section.content.hidden = !visiblyOpen;
+    section.root.classList.toggle("is-open", visiblyOpen);
+  };
+
+  const preferredOpen = (sectionId) => savedKeys.has(sectionId) ? saved[sectionId] : true;
+  const beginRequiredOpen = (sectionId) => {
+    requiredOpenCounts.set(sectionId, (requiredOpenCounts.get(sectionId) || 0) + 1);
+    setOpen(sectionId, true, { persist: false });
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      const remaining = Math.max(0, (requiredOpenCounts.get(sectionId) || 1) - 1);
+      if (remaining) requiredOpenCounts.set(sectionId, remaining);
+      else requiredOpenCounts.delete(sectionId);
+      setOpen(sectionId, preferredOpen(sectionId), { persist: false });
+    };
+  };
+
+  const revealRequired = (sectionId) => setOpen(sectionId, true, { persist: false });
+  const setSummary = (sectionId, text, title = text) => {
+    const button = sections.get(sectionId)?.button;
+    const summary = button?.querySelector(".ae-accordion-summary");
+    if (!summary) return;
+    summary.textContent = text || "";
+    summary.title = title || "";
+    summary.hidden = !text;
+    button.setAttribute("aria-label", text ? `${definitions.get(sectionId)?.label}: ${title || text}` : definitions.get(sectionId)?.label || "قسم");
+  };
+
+  for (const definition of ACCORDION_SECTIONS) {
+    setOpen(definition.id, savedKeys.has(definition.id) ? saved[definition.id] : true, { persist: false });
+  }
+  for (const [sectionId, section] of sections) {
+    section.button.addEventListener("click", () => {
+      const requestedOpen = section.button.getAttribute("aria-expanded") !== "true";
+      setOpen(sectionId, requestedOpen);
+      if ((requiredOpenCounts.get(sectionId) || 0) > 0 && !requestedOpen) {
+        setOpen(sectionId, true, { persist: false });
+      }
+    });
+  }
+  return { sections, saved, savedKeys, setOpen, beginRequiredOpen, revealRequired, setSummary };
+}
+
+function organiseEditorTabs(panel, accordion) {
+  const body = panel.querySelector(".ae-body");
+  const tablist = document.createElement("div");
+  tablist.className = "ae-tabs";
+  tablist.setAttribute("role", "tablist");
+  tablist.setAttribute("aria-label", "أقسام محرر الجولة");
+  panel.insertBefore(tablist, body);
+
+  const tabs = new Map();
+  const panels = new Map();
+  for (const definition of EDITOR_TABS) {
+    const tab = document.createElement("button");
+    const tabPanel = document.createElement("div");
+    tab.type = "button";
+    tab.className = "ae-tab";
+    tab.id = `ae-tab-${definition.id}`;
+    tab.dataset.tab = definition.id;
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-controls", `ae-tabpanel-${definition.id}`);
+    tab.textContent = definition.label;
+    tabPanel.className = "ae-tabpanel";
+    tabPanel.id = `ae-tabpanel-${definition.id}`;
+    tabPanel.dataset.tabPanel = definition.id;
+    tabPanel.setAttribute("role", "tabpanel");
+    tabPanel.setAttribute("aria-labelledby", tab.id);
+    tabPanel.tabIndex = 0;
+    tablist.appendChild(tab);
+    body.appendChild(tabPanel);
+    tabs.set(definition.id, tab);
+    panels.set(definition.id, tabPanel);
+    for (const sectionId of definition.sections) {
+      const section = accordion.sections.get(sectionId)?.root;
+      if (section) tabPanel.appendChild(section);
+    }
+  }
+
+  let storedTab = null;
+  try { storedTab = localStorage.getItem(EDITOR_TAB_KEY); } catch { /* UI state is optional. */ }
+  let activeTab = tabs.has(storedTab) ? storedTab : "edit";
+
+  const activate = (tabId, { persist = true, focus = false } = {}) => {
+    if (!tabs.has(tabId)) tabId = "edit";
+    activeTab = tabId;
+    for (const [id, tab] of tabs) {
+      const selected = id === tabId;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      panels.get(id).hidden = !selected;
+    }
+    if (persist) {
+      try { localStorage.setItem(EDITOR_TAB_KEY, tabId); } catch { /* UI state is optional. */ }
+    }
+    panel.dispatchEvent(new CustomEvent("ae-tab-change", { detail: { tabId } }));
+    if (focus) tabs.get(tabId).focus();
+  };
+
+  tablist.addEventListener("click", (event) => {
+    const tab = event.target.closest('[role="tab"]');
+    if (tab) activate(tab.dataset.tab);
+  });
+  tablist.addEventListener("keydown", (event) => {
+    const tab = event.target.closest('[role="tab"]');
+    if (!tab) return;
+    const ordered = EDITOR_TABS.map(({ id }) => tabs.get(id));
+    const index = ordered.indexOf(tab);
+    let target = null;
+    if (event.key === "ArrowLeft") target = ordered[(index + 1) % ordered.length];
+    else if (event.key === "ArrowRight") target = ordered[(index - 1 + ordered.length) % ordered.length];
+    else if (event.key === "Home") target = ordered[0];
+    else if (event.key === "End") target = ordered.at(-1);
+    else if ((event.key === "Enter" || event.key === " ") && tab.dataset.tab) {
+      event.preventDefault();
+      activate(tab.dataset.tab);
+      return;
+    }
+    if (target) {
+      event.preventDefault();
+      target.focus();
+    }
+  });
+
+  activate(activeTab, { persist: false });
+  return { activate, tabs, panels, get activeTab() { return activeTab; } };
+}
+
 function createPanel({
   viewer,
   tour,
@@ -775,62 +1005,105 @@ function createPanel({
   panel.id = "arrow-editor";
   panel.dir = "rtl";
   panel.innerHTML = `
+    <div class="ae-resize-handle" data-ae="resize-handle" role="separator" aria-orientation="vertical"
+      aria-label="تغيير عرض الشريط الجانبي؛ السهم الأيسر يزيد العرض والسهم الأيمن ينقصه"
+      title="اسحب يسارًا لزيادة العرض ويمينًا لتقليله، وانقر مرتين لإعادة الضبط" tabindex="0"></div>
     <div class="ae-head">
-      <b>وضع تحديد الأسهم</b>
+      <div class="ae-head-context">
+        <b data-ae="header-scene">المشهد: —</b>
+        <span data-ae="header-hotspot">لا توجد نقطة محددة</span>
+        <span class="ae-save-status" data-ae="save-status" data-state="unsaved">تغييرات غير محفوظة</span>
+      </div>
       <div class="ae-head-actions">
         <button type="button" data-ae="undo" disabled>تراجع</button>
         <button type="button" data-ae="redo" disabled>إعادة</button>
-        <button type="button" data-ae="preview">معاينة المسودة كزائر</button>
-        <button type="button" class="ae-min" title="طيّ">–</button>
+        <button type="button" data-ae="save-retry" hidden>إعادة محاولة الحفظ</button>
+        <button type="button" data-ae="preview">معاينة الجولة</button>
+        <button type="button" class="ae-min" title="تصغير الشريط الجانبي" aria-label="تصغير الشريط الجانبي" aria-expanded="true" aria-controls="ae-editor-body">−</button>
       </div>
     </div>
-    <div class="ae-body">
-      <div class="ae-publish-box">
+    <div class="ae-rail" data-ae="rail" aria-label="الشريط الجانبي المصغّر">
+      <button type="button" class="ae-rail-expand" data-ae="rail-expand" aria-label="توسيع الشريط الجانبي" title="توسيع الشريط الجانبي">‹</button>
+      <span class="ae-rail-save" data-ae="rail-save" data-state="unsaved" role="status" aria-label="تغييرات غير محفوظة" title="تغييرات غير محفوظة">●</span>
+      <span class="ae-rail-tab" data-ae="rail-tab" aria-label="القسم النشط: التحرير" title="القسم النشط: التحرير">ت</span>
+      <span class="ae-rail-validation" data-ae="rail-validation" aria-label="لا توجد أخطاء تحقق" title="لا توجد أخطاء تحقق" hidden>0</span>
+    </div>
+    <p class="ae-note ae-global-note" data-ae="note" role="status" aria-live="polite"></p>
+    <div class="ae-body" id="ae-editor-body">
+      <div class="ae-publish-box" data-section-start="publish">
         <div class="ae-draft-state" data-ae="draft-state">جارٍ فحص المسودة…</div>
-        <div class="ae-save-row">
-          <span class="ae-save-status" data-ae="save-status" data-state="unsaved">تغييرات غير محفوظة</span>
-          <button type="button" data-ae="save-retry" hidden>إعادة المحاولة</button>
-        </div>
         <div class="ae-actions">
-          <button type="button" data-ae="validate-tour">Validate tour</button>
+          <button type="button" data-ae="validate-tour">التحقق من الجولة</button>
           <button type="button" class="ae-publish-button" data-ae="publish">نشر التغييرات</button>
-          <button type="button" data-ae="restore-published">استعادة آخر تغيير</button>
+          <button type="button" data-ae="restore-published">استعادة النسخة المنشورة</button>
         </div>
         <p class="ae-hint" data-ae="publish-help"></p>
         <p class="ae-publish-status" data-ae="publish-status" role="status"></p>
       </div>
-      <div class="ae-sep">فحص ترابط الجولة</div>
+      <div class="ae-sep" data-section-start="validation">التحقق من الجولة</div>
       <div class="ae-validation-summary" data-ae="validation-summary"></div>
       <div class="ae-validation-results" data-ae="validation-results"></div>
-      <div class="ae-connectivity-panels" data-ae="connectivity-panels"></div>
 
-      <div class="ae-sep">خريطة علاقات المشاهد</div>
-      <div class="ae-relationship-map" data-ae="relationship-map" role="region" aria-label="خريطة علاقات المشاهد"></div>
+      <div class="ae-sep" data-section-start="connectivity">ترابط المشاهد</div>
+      <div class="ae-connectivity-panels" data-ae="connectivity-panels"></div>
+      <div class="ae-workspace-summary" data-ae="relationship-summary">
+        <div class="ae-summary-metrics">
+          <span><b data-ae="map-scenes-count">0</b> مشاهد</span>
+          <span><b data-ae="map-links-count">0</b> روابط</span>
+          <span><b data-ae="map-unreachable-count">0</b> غير قابلة للوصول</span>
+          <span><b data-ae="map-broken-count">0</b> مكسورة</span>
+        </div>
+        <button type="button" data-ae="open-map-workspace">فتح خريطة الترابط</button>
+      </div>
+      <div class="ae-sep" data-section-start="current-scene">المشهد الحالي</div>
       <p class="ae-hint">انقر نقرًا مزدوجًا داخل الصورة لنقل السهم المحدد إلى ذلك المكان.</p>
       <div class="ae-row"><span>المشهد الحالي</span><b data-ae="node">—</b></div>
       <div class="ae-row"><span>المؤشر</span><b data-ae="cursor">—</b></div>
       <div class="ae-row"><span>مركز الشاشة</span><b data-ae="center">—</b></div>
+      <div class="ae-sep" data-section-start="hotspots">النقاط التفاعلية</div>
+      <div class="ae-empty-state ae-hotspot-empty" data-ae="hotspot-empty">
+        <b>لم تُحدَّد نقطة تفاعلية</b>
+        <p>اضغط على نقطة موجودة لتعديلها</p>
+        <p>أو اسحب مشهدًا إلى البانوراما لإنشاء نقطة جديدة</p>
+        <p>أو استخدم زر إضافة نقطة</p>
+        <div class="ae-empty-actions">
+          <button type="button" data-ae="empty-add">إضافة نقطة</button>
+          <button type="button" data-ae="empty-scenes">فتح قائمة المشاهد</button>
+          <button type="button" data-ae="empty-nearest">تحديد أقرب نقطة</button>
+        </div>
+      </div>
+      <section class="ae-hotspot-summary" data-ae="hotspot-summary" aria-live="polite" aria-label="ملخص النقطة المحددة" hidden>
+        <div class="ae-inspector-title"><b data-ae="summary-label">—</b><span data-ae="summary-type">—</span></div>
+        <dl>
+          <div><dt>ID</dt><dd data-ae="summary-id">—</dd></div>
+          <div><dt>المشهد المصدر</dt><dd><button type="button" data-ae="summary-source">—</button></dd></div>
+          <div><dt>المشهد الهدف</dt><dd><button type="button" data-ae="summary-target">—</button></dd></div>
+          <div><dt>الموضع</dt><dd data-ae="summary-position">—</dd></div>
+          <div><dt>المظهر</dt><dd data-ae="summary-appearance">—</dd></div>
+        </dl>
+      </section>
       <label class="ae-row ae-sel">
         <span>السهم</span>
         <select data-ae="link"></select>
       </label>
       <div class="ae-hotspot-list" data-ae="hotspots" role="group" aria-label="نقاط المشهد الحالي"></div>
+      <h3 class="ae-inspector-group-title">الإجراءات</h3>
       <div class="ae-actions ae-hotspot-actions">
-        <button type="button" data-ae="add-hotspot">إضافة نقطة انتقال</button>
-        <button type="button" data-ae="duplicate-hotspot">Duplicate hotspot</button>
-        <button type="button" data-ae="delete-hotspot">Delete hotspot</button>
+        <button type="button" data-ae="add-hotspot">إضافة</button>
+        <button type="button" data-ae="duplicate-hotspot">تكرار</button>
+        <button type="button" data-ae="delete-hotspot">حذف</button>
+        <button type="button" data-ae="center-btn">وضع النقطة في الوسط</button>
+        <button type="button" data-ae="goto">الانتقال إلى الوجهة</button>
       </div>
-      <div class="ae-route">
-        <div class="ae-row"><span>المشهد المصدر</span><b data-ae="source">—</b></div>
-        <div class="ae-row"><span>الوجهة المحددة</span><b data-ae="target">—</b></div>
-        <div class="ae-scenes" data-ae="scenes" role="group" aria-label="اختر مشهد الوجهة"></div>
-      </div>
-      <div class="ae-actions">
-        <button type="button" data-ae="center-btn">ضع السهم في مركز الشاشة</button>
-        <button type="button" data-ae="goto">انتقل لهذا المشهد</button>
-      </div>
-
-      <div class="ae-sep">مقارنة شكل نقطة الانتقال</div>
+      <details class="ae-hotspot-advanced" data-ae="hotspot-advanced">
+        <summary>الإعدادات المتقدمة</summary>
+        <div class="ae-technical-row"><span>ID التقني</span><b data-ae="advanced-id">—</b></div>
+        <div class="ae-technical-row"><span>التسمية</span><b data-ae="advanced-label">—</b></div>
+        <div class="ae-technical-row"><span>الأيقونة</span><b data-ae="advanced-icon">—</b></div>
+        <div class="ae-technical-row"><span>حقل اتجاه الوصول</span><b data-ae="advanced-view-field">—</b></div>
+      </details>
+      <div class="ae-sep" data-section-start="appearance">مظهر النقطة</div>
+      <h3 class="ae-inspector-group-title">المظهر</h3>
       <div class="ae-swatches" data-ae="variants" role="group" aria-label="شكل نقطة الانتقال">
         ${HOTSPOT_VARIANTS.map(
           ({ id, label }) => `
@@ -880,79 +1153,100 @@ function createPanel({
         <div class="ae-actions"><button type="button" data-ae="apply-angle-all">تطبيق هذه الزاوية على جميع النقاط</button></div>
       </div>
 
-      <div class="ae-sep">اتجاه الوصول للمشهد الهدف</div>
+      <div class="ae-sep" data-section-start="destination">الوجهة واتجاه الوصول</div>
+      <h3 class="ae-inspector-group-title">الوجهة</h3>
+      <div class="ae-route">
+        <div class="ae-row"><span>المشهد المصدر</span><b data-ae="source">—</b></div>
+        <div class="ae-row"><span>الوجهة المحددة</span><b data-ae="target">—</b></div>
+        <label class="ae-row ae-sel"><span>اختيار الوجهة</span><select data-ae="destination-select" aria-label="اختيار مشهد الوجهة"></select></label>
+        <div class="ae-scene-browser-tools">
+          <label><span class="ae-visually-hidden">البحث في المشاهد</span><input type="search" data-ae="scene-search" placeholder="ابحث باسم المشهد أو ID" aria-label="البحث في مشاهد الوجهة"></label>
+          <button type="button" data-ae="scene-view-toggle" aria-pressed="false" title="التبديل بين الشبكة والقائمة">عرض قائمة</button>
+        </div>
+        <p class="ae-scene-search-empty" data-ae="scene-search-empty" hidden>لا توجد مشاهد مطابقة للبحث.</p>
+        <div class="ae-scenes" data-ae="scenes" role="group" aria-label="اختر مشهد الوجهة"></div>
+      </div>
       <div class="ae-row"><span>محفوظ</span><b data-ae="dest">— (سلوك PSV الافتراضي)</b></div>
       <div class="ae-actions">
-        <button type="button" data-ae="dest-set">Set destination view</button>
+        <button type="button" data-ae="dest-set">تحديد اتجاه الوصول</button>
         <button type="button" data-ae="dest-clear">مسح</button>
       </div>
       <div class="ae-capture" data-ae="capture" hidden>
         <p>وجّه الكاميرا كما تريد أن يراها الزائر عند وصوله، ثم احفظ.</p>
         <div class="ae-actions">
-          <button type="button" data-ae="dest-save">Save view</button>
-          <button type="button" data-ae="dest-cancel">Cancel</button>
+          <button type="button" data-ae="dest-save">حفظ الاتجاه</button>
+          <button type="button" data-ae="dest-cancel">إلغاء</button>
         </div>
       </div>
 
-      <div class="ae-sep">العرض الابتدائي للمشهد</div>
+      <div class="ae-sep" data-section-start="scene-view">إعدادات عرض المشهد</div>
       <div class="ae-row"><span>المحفوظ</span><b data-ae="initial-view">—</b></div>
       <div class="ae-actions">
-        <button type="button" data-ae="initial-set">Set initial scene view</button>
+        <button type="button" data-ae="initial-set">تحديد العرض الابتدائي</button>
         <button type="button" data-ae="initial-preview">معاينة</button>
         <button type="button" data-ae="initial-reset">إعادة ضبط</button>
       </div>
       <div class="ae-capture" data-ae="initial-capture" hidden>
         <p>دوّر المشهد واضبط التقريب. لن يتغير العرض إلا بعد الحفظ.</p>
-        <div class="ae-actions"><button type="button" data-ae="initial-save">Save</button><button type="button" data-ae="initial-cancel">Cancel</button></div>
+        <div class="ae-actions"><button type="button" data-ae="initial-save">حفظ</button><button type="button" data-ae="initial-cancel">إلغاء</button></div>
       </div>
 
-      <div class="ae-sep">صورة شريط المشاهد</div>
+      <div class="ae-sep" data-section-start="thumbnail">صورة الشريط السفلي</div>
       <div class="ae-row"><span>اتجاه الصورة</span><b data-ae="thumbnail-view">— (السلوك الحالي)</b></div>
-      <button type="button" data-ae="thumbnail-set">Set filmstrip thumbnail</button>
+      <button type="button" data-ae="thumbnail-set">تحديد صورة الشريط السفلي</button>
       <div class="ae-thumbnail-capture" data-ae="thumbnail-capture" hidden>
-        <canvas data-ae="thumbnail-preview" width="320" height="160" aria-label="معاينة قص الصورة المصغرة"></canvas>
+        <canvas data-ae="thumbnail-preview" width="320" height="160" aria-label="معاينة عالية الدقة لقص صورة الشريط السفلي"></canvas>
         <p data-ae="thumbnail-status" role="status">دوّر المشهد واضبط التقريب ثم احفظ.</p>
-        <div class="ae-actions"><button type="button" data-ae="thumbnail-save">Save</button><button type="button" data-ae="thumbnail-cancel">Cancel</button></div>
+        <div class="ae-actions"><button type="button" data-ae="thumbnail-save">حفظ</button><button type="button" data-ae="thumbnail-cancel">إلغاء</button></div>
       </div>
 
-      <div class="ae-sep">شريط صور المشاهد</div>
+      <div class="ae-sep" data-section-start="filmstrip">الشريط السفلي وترقيم المشاهد</div>
       <div class="ae-scene-control">
         <label class="ae-check"><input type="checkbox" data-ae="filmstrip-enabled"><span>إظهار الشريط للزائر</span></label>
         <p class="ae-hint">رتّب المشاهد كما ستظهر من اليسار إلى اليمين.</p>
         <div class="ae-filmstrip-order" data-ae="filmstrip-order" role="list"></div>
       </div>
 
-      <div class="ae-sep">تسمية المشاهد للزائر</div>
+      <div class="ae-sep" data-section-start="filmstrip">ترقيم المشاهد للزائر</div>
       <div class="ae-scene-control">
         <label class="ae-check"><input type="checkbox" data-ae="numbering-enabled"><span>استخدام أرقام متسلسلة</span></label>
         <label class="ae-row ae-sel"><span>العرض</span><select data-ae="numbering-prefix"><option value="none">رقم فقط</option><option value="scene">مع كلمة مشهد / Scene</option></select></label>
-        <label class="ae-row ae-sel"><span>اللغة</span><select data-ae="numbering-language"><option value="auto">تلقائي</option><option value="ar">العربية</option><option value="en">English</option></select></label>
+        <label class="ae-row ae-sel"><span>اللغة</span><select data-ae="numbering-language"><option value="auto">تلقائي</option><option value="ar">العربية</option><option value="en">الإنجليزية</option></select></label>
         <p class="ae-hint" data-ae="numbering-preview"></p>
       </div>
 
-      <div class="ae-sep">بلاطات البانوراما</div>
-      <div class="ae-scene-control">
-        <p class="ae-hint" data-ae="tile-status">جارٍ فحص البلاطات…</p>
-        <div class="ae-actions"><button type="button" data-ae="tile-generate">Generate tiles</button><button type="button" data-ae="tile-delete">Delete generated tiles</button><button type="button" data-ae="tile-generate-all">Generate tiles for all</button></div>
-        <details><summary>Inspect tile information</summary><pre data-ae="tile-info">—</pre></details>
+      <div class="ae-sep" data-section-start="tiles">Tiles</div>
+      <div class="ae-scene-control ae-tile-card" data-ae="tile-card">
+        <div class="ae-tile-card-head"><b data-ae="tile-scene-name">—</b><span data-ae="tile-status" data-state="loading">جارٍ الفحص…</span></div>
+        <dl class="ae-tile-metrics">
+          <div><dt>دقة المصدر</dt><dd data-ae="tile-source-resolution">—</dd></div>
+          <div><dt>أعلى دقة</dt><dd data-ae="tile-highest-resolution">—</dd></div>
+          <div><dt>الإصدار</dt><dd data-ae="tile-version">—</dd></div>
+          <div><dt>عدد البلاطات</dt><dd data-ae="tile-count">—</dd></div>
+        </dl>
+        <div class="ae-actions"><button type="button" data-ae="tile-generate">إنشاء Tiles</button></div>
+        <details class="ae-tile-secondary"><summary>تفاصيل وإجراءات إضافية</summary><pre data-ae="tile-info">—</pre><div class="ae-actions"><button type="button" data-ae="tile-refresh">فحص Tiles</button><button type="button" data-ae="tile-delete">حذف Tiles المنشأة</button></div></details>
+        <div class="ae-actions ae-assets-bulk"><button type="button" data-ae="tile-generate-all">إنشاء Tiles لجميع المشاهد</button></div>
       </div>
 
-      <div class="ae-sep">إدارة صور المشاهد</div>
-      <div class="ae-scene-control ae-image-manager" data-ae="image-manager">
-        <div class="ae-actions">
-          <button type="button" data-ae="image-upload">إضافة صور</button>
-          <button type="button" data-ae="image-refresh">تحديث الصور</button>
-          <button type="button" data-ae="image-add-scenes">إضافة كمشاهد</button>
+      <div class="ae-sep" data-section-start="images">الصور والمشاهد</div>
+      <div class="ae-scene-control ae-image-sidebar-summary">
+        <div class="ae-summary-metrics">
+          <span><b data-ae="image-total-count">0</b> إجمالي</span>
+          <span><b data-ae="image-used-count">0</b> مستخدمة</span>
+          <span><b data-ae="image-unused-count">0</b> غير مستخدمة</span>
+          <span><b data-ae="image-broken-count">0</b> تالفة</span>
+          <span><b data-ae="image-missing-count">0</b> مفقودة</span>
         </div>
-        <input type="file" data-ae="image-file-input" accept="image/jpeg,image/png,image/webp" multiple hidden>
-        <p class="ae-hint" data-ae="image-help"></p>
-        <p class="ae-image-status" data-ae="image-status" role="status"></p>
-        <div class="ae-image-group"><b>الصور المستخدمة</b><div data-ae="images-used"></div></div>
-        <div class="ae-image-group"><b>صور جديدة / غير مستخدمة</b><div data-ae="images-unused"></div></div>
-        <div class="ae-image-group"><b>صور مفقودة أو تالفة</b><div data-ae="images-broken"></div></div>
+        <p class="ae-hint" data-ae="image-selection-summary">لا توجد صور محددة.</p>
+        <div class="ae-actions">
+          <button type="button" data-ae="image-upload-compact">إضافة صور</button>
+          <button type="button" data-ae="image-refresh-compact">فحص الصور</button>
+          <button type="button" data-ae="open-image-workspace">فتح مكتبة الصور</button>
+        </div>
       </div>
 
-      <div class="ae-sep">إعدادات التكبير</div>
+      <div class="ae-sep" data-section-start="scene-view">إعدادات التكبير</div>
       <div class="ae-scene-control">
         <div class="ae-control-head"><span>التكبير الابتدائي</span><output data-ae="zoom-initial-out">50</output></div>
         <div class="ae-step-slider ae-zoom-scale" dir="ltr">
@@ -973,21 +1267,21 @@ function createPanel({
         <div class="ae-actions"><button type="button" data-ae="zoom-reset">إعادة ضبط التكبير</button></div>
       </div>
 
-      <div class="ae-sep">حد الحركة الرأسية</div>
+      <div class="ae-sep" data-section-start="scene-view">حد الحركة الرأسية</div>
       <div class="ae-scene-control">
         <label class="ae-check"><input type="checkbox" data-ae="pitch-enabled"><span>تفعيل الحد</span></label>
         <div class="ae-control-head"><span>أقصى زاوية للأعلى</span><output data-ae="pitch-up-out">90°</output></div>
         <div class="ae-step-slider">
-          <button type="button" data-step="pitch-up:-1">−</button><input type="range" data-ae="pitch-up" min="0" max="90" step="1" value="90" aria-label="أقصى زاوية للأعلى"><button type="button" data-step="pitch-up:1">+</button>
+          <button type="button" data-step="pitch-up:-1" aria-label="تقليل زاوية الحركة للأعلى">−</button><input type="range" data-ae="pitch-up" min="0" max="90" step="1" value="90" aria-label="أقصى زاوية للأعلى"><button type="button" data-step="pitch-up:1" aria-label="زيادة زاوية الحركة للأعلى">+</button>
         </div>
         <div class="ae-control-head"><span>أقصى زاوية للأسفل</span><output data-ae="pitch-down-out">90°</output></div>
         <div class="ae-step-slider">
-          <button type="button" data-step="pitch-down:-1">−</button><input type="range" data-ae="pitch-down" min="0" max="90" step="1" value="90" aria-label="أقصى زاوية للأسفل"><button type="button" data-step="pitch-down:1">+</button>
+          <button type="button" data-step="pitch-down:-1" aria-label="تقليل زاوية الحركة للأسفل">−</button><input type="range" data-ae="pitch-down" min="0" max="90" step="1" value="90" aria-label="أقصى زاوية للأسفل"><button type="button" data-step="pitch-down:1" aria-label="زيادة زاوية الحركة للأسفل">+</button>
         </div>
         <div class="ae-actions"><button type="button" data-ae="pitch-reset">إعادة ضبط حد الحركة</button></div>
       </div>
 
-      <div class="ae-sep">تصحيح الاستواء</div>
+      <div class="ae-sep" data-section-start="scene-view">تصحيح الاستواء</div>
       <div class="ae-scene-control">
         <div class="ae-control-head"><span>ميل رأسي</span><output data-ae="level-pitch-out">0°</output></div>
         <div class="ae-step-slider"><button type="button" data-step="level-pitch:-1" aria-label="تقليل الميل الرأسي">−</button><input type="range" data-ae="level-pitch" min="-30" max="30" step="0.5" value="0" aria-label="تصحيح الميل الرأسي"><button type="button" data-step="level-pitch:1" aria-label="زيادة الميل الرأسي">+</button></div>
@@ -997,7 +1291,7 @@ function createPanel({
       </div>
 
       <div data-ae="vertical-section" hidden>
-        <div class="ae-sep">المحاذاة الرأسية</div>
+        <div class="ae-sep" data-section-start="scene-view">المحاذاة الرأسية</div>
         <div class="ae-scene-control">
           <div class="ae-control-head"><span>موضع البانوراما الجزئية</span><output data-ae="vertical-out">0°</output></div>
           <div class="ae-step-slider"><button type="button" data-step="vertical-align:-1" aria-label="خفض المحاذاة الرأسية">−</button><input type="range" data-ae="vertical-align" min="-90" max="90" step="1" value="0" aria-label="المحاذاة الرأسية"><button type="button" data-step="vertical-align:1" aria-label="رفع المحاذاة الرأسية">+</button></div>
@@ -1005,7 +1299,7 @@ function createPanel({
         </div>
       </div>
 
-      <div class="ae-sep">غطاء قاع البانوراما</div>
+      <div class="ae-sep" data-section-start="nadir">غطاء أسفل الصورة</div>
       <div class="ae-scene-control ae-nadir-controls">
         <label class="ae-check"><input type="checkbox" data-ae="nadir-enabled"><span>تفعيل الغطاء عالميًا</span></label>
         <div class="ae-control-head"><span>القطر العالمي</span><output data-ae="nadir-global-out">24°</output></div>
@@ -1018,8 +1312,8 @@ function createPanel({
         <label class="ae-row ae-sel"><span>المظهر العالمي</span><select data-ae="nadir-global-mode"><option value="solid">لون ثابت</option><option value="blur">تمويه الصورة</option></select></label>
         <div data-ae="nadir-global-solid"><div class="ae-color-row"><label><span>اللون العالمي</span><input type="color" data-ae="nadir-global-color" value="#000000"></label><output data-ae="nadir-global-hex">#000000</output></div><div class="ae-actions"><button type="button" data-ae="nadir-pick-global">اختر من الصورة</button></div></div>
         <div data-ae="nadir-global-blur" hidden>
-          <div class="ae-control-head"><span>قوة التمويه</span><output data-ae="nadir-global-blur-out">12px</output></div><div class="ae-step-slider" dir="ltr"><button type="button" data-step="nadir-global-blur-strength:-1">−</button><input type="range" data-ae="nadir-global-blur-strength" min="0" max="30" step="1" value="12" dir="ltr" aria-label="قوة التمويه العالمية"><button type="button" data-step="nadir-global-blur-strength:1">+</button></div>
-          <div class="ae-control-head"><span>تنعيم الحافة</span><output data-ae="nadir-global-feather-out">8%</output></div><div class="ae-step-slider" dir="ltr"><button type="button" data-step="nadir-global-feather:-1">−</button><input type="range" data-ae="nadir-global-feather" min="0" max="40" step="1" value="8" dir="ltr" aria-label="تنعيم الحافة العالمي"><button type="button" data-step="nadir-global-feather:1">+</button></div>
+          <div class="ae-control-head"><span>قوة التمويه</span><output data-ae="nadir-global-blur-out">12px</output></div><div class="ae-step-slider" dir="ltr"><button type="button" data-step="nadir-global-blur-strength:-1" aria-label="تقليل قوة التمويه العالمية">−</button><input type="range" data-ae="nadir-global-blur-strength" min="0" max="30" step="1" value="12" dir="ltr" aria-label="قوة التمويه العالمية"><button type="button" data-step="nadir-global-blur-strength:1" aria-label="زيادة قوة التمويه العالمية">+</button></div>
+          <div class="ae-control-head"><span>تنعيم الحافة</span><output data-ae="nadir-global-feather-out">8%</output></div><div class="ae-step-slider" dir="ltr"><button type="button" data-step="nadir-global-feather:-1" aria-label="تقليل تنعيم الحافة العالمية">−</button><input type="range" data-ae="nadir-global-feather" min="0" max="40" step="1" value="8" dir="ltr" aria-label="تنعيم الحافة العالمي"><button type="button" data-step="nadir-global-feather:1" aria-label="زيادة تنعيم الحافة العالمية">+</button></div>
         </div>
         <div class="ae-nadir-scene-head"><b>المشهد الحالي</b><span data-ae="nadir-mode">يستخدم الإعدادات العالمية</span></div>
         <label class="ae-check"><input type="checkbox" data-ae="nadir-scene-disabled"><span>تعطيل الغطاء في هذا المشهد</span></label>
@@ -1037,23 +1331,62 @@ function createPanel({
           <label class="ae-row ae-sel"><span>مظهر المشهد</span><select data-ae="nadir-scene-mode"><option value="solid">لون ثابت</option><option value="blur">تمويه الصورة</option></select></label>
           <div data-ae="nadir-scene-solid"><div class="ae-color-row"><label><span>لون المشهد</span><input type="color" data-ae="nadir-scene-color" value="#000000"></label><output data-ae="nadir-scene-hex">#000000</output></div><div class="ae-actions"><button type="button" data-ae="nadir-pick-scene">اختر من الصورة</button></div></div>
           <div data-ae="nadir-scene-blur" hidden>
-            <div class="ae-control-head"><span>قوة التمويه</span><output data-ae="nadir-scene-blur-out">12px</output></div><div class="ae-step-slider" dir="ltr"><button type="button" data-step="nadir-scene-blur-strength:-1">−</button><input type="range" data-ae="nadir-scene-blur-strength" min="0" max="30" step="1" value="12" dir="ltr" aria-label="قوة تمويه المشهد"><button type="button" data-step="nadir-scene-blur-strength:1">+</button></div>
-            <div class="ae-control-head"><span>تنعيم الحافة</span><output data-ae="nadir-scene-feather-out">8%</output></div><div class="ae-step-slider" dir="ltr"><button type="button" data-step="nadir-scene-feather:-1">−</button><input type="range" data-ae="nadir-scene-feather" min="0" max="40" step="1" value="8" dir="ltr" aria-label="تنعيم حافة المشهد"><button type="button" data-step="nadir-scene-feather:1">+</button></div>
+            <div class="ae-control-head"><span>قوة التمويه</span><output data-ae="nadir-scene-blur-out">12px</output></div><div class="ae-step-slider" dir="ltr"><button type="button" data-step="nadir-scene-blur-strength:-1" aria-label="تقليل قوة تمويه المشهد">−</button><input type="range" data-ae="nadir-scene-blur-strength" min="0" max="30" step="1" value="12" dir="ltr" aria-label="قوة تمويه المشهد"><button type="button" data-step="nadir-scene-blur-strength:1" aria-label="زيادة قوة تمويه المشهد">+</button></div>
+            <div class="ae-control-head"><span>تنعيم الحافة</span><output data-ae="nadir-scene-feather-out">8%</output></div><div class="ae-step-slider" dir="ltr"><button type="button" data-step="nadir-scene-feather:-1" aria-label="تقليل تنعيم حافة المشهد">−</button><input type="range" data-ae="nadir-scene-feather" min="0" max="40" step="1" value="8" dir="ltr" aria-label="تنعيم حافة المشهد"><button type="button" data-step="nadir-scene-feather:1" aria-label="زيادة تنعيم حافة المشهد">+</button></div>
           </div>
         </div>
         <p class="ae-hint" data-ae="nadir-pick-status">اختيار اللون يقرأ بكسل الصورة الأصلية عند نقطة النقر.</p>
       </div>
 
+      <div class="ae-sep" data-section-start="technical">أدوات تقنية</div>
       <pre data-ae="out">—</pre>
       <div class="ae-actions">
         <button type="button" data-ae="copy-node">نسخ روابط المشهد الحالي</button>
         <button type="button" data-ae="copy-all">نسخ الإعداد الكامل (JSON)</button>
       </div>
-
-      <p class="ae-note" data-ae="note"></p>
     </div>`;
   document.body.appendChild(panel);
   document.body.classList.add("ae-on");
+  const accordion = organiseAccordionSections(panel);
+  const editorTabs = organiseEditorTabs(panel, accordion);
+
+  const workspaceLayer = document.createElement("div");
+  workspaceLayer.className = "ae-workspace-layer";
+  workspaceLayer.hidden = true;
+  workspaceLayer.innerHTML = `
+    <section class="ae-workspace" data-workspace="relationship" role="dialog" aria-modal="true" aria-labelledby="ae-map-workspace-title" tabindex="-1" hidden>
+      <header><div><h2 id="ae-map-workspace-title">خريطة ترابط المشاهد</h2><p>استعرض مسارات الجولة وافتح المشاهد أو نقاط الانتقال مباشرة.</p></div><button type="button" data-workspace-close aria-label="إغلاق خريطة الترابط">إغلاق</button></header>
+      <div class="ae-workspace-toolbar" role="toolbar" aria-label="أدوات عرض خريطة الترابط">
+        <button type="button" data-ae="map-zoom-in" aria-label="تكبير الخريطة">تكبير</button>
+        <button type="button" data-ae="map-zoom-out" aria-label="تصغير الخريطة">تصغير</button>
+        <button type="button" data-ae="map-fit">ملاءمة العرض</button>
+        <button type="button" data-ae="map-reset">إعادة ضبط العرض</button>
+        <output data-ae="map-zoom-output">100%</output>
+      </div>
+      <div class="ae-relationship-map ae-workspace-map" data-ae="relationship-map" role="region" aria-label="خريطة علاقات المشاهد"></div>
+    </section>
+    <section class="ae-workspace" data-workspace="images" role="dialog" aria-modal="true" aria-labelledby="ae-image-workspace-title" tabindex="-1" hidden>
+      <header><div><h2 id="ae-image-workspace-title">مكتبة الصور</h2><p>ابحث وصفِّ الصور وحدد عدة صور لإضافتها كمشاهد.</p></div><button type="button" data-workspace-close aria-label="إغلاق مكتبة الصور">إغلاق</button></header>
+      <div class="ae-image-manager" data-ae="image-manager">
+        <div class="ae-workspace-toolbar ae-image-library-toolbar">
+          <label><span>البحث</span><input type="search" data-ae="image-search" placeholder="ابحث باسم الملف أو المشهد أو ID" aria-label="البحث في مكتبة الصور"></label>
+          <label><span>الحالة</span><select data-ae="image-filter" aria-label="تصفية الصور حسب الحالة"><option value="all">الكل</option><option value="used">مستخدمة</option><option value="unused">غير مستخدمة</option><option value="broken">تالفة</option><option value="missing">مفقودة</option></select></label>
+          <label><span>الترتيب</span><select data-ae="image-sort" aria-label="ترتيب الصور"><option value="name">الاسم</option><option value="modified">تاريخ التعديل</option><option value="status">الحالة</option><option value="size">الحجم</option></select></label>
+          <button type="button" data-ae="image-view-toggle" aria-pressed="false">عرض قائمة</button>
+        </div>
+        <div class="ae-actions">
+          <button type="button" data-ae="image-upload">رفع صور</button>
+          <button type="button" data-ae="image-refresh">فحص الصور</button>
+          <button type="button" data-ae="image-add-scenes">إضافة المحدد كمشاهد</button>
+        </div>
+        <input type="file" data-ae="image-file-input" accept="image/jpeg,image/png,image/webp" multiple hidden>
+        <p class="ae-hint" data-ae="image-help"></p>
+        <p class="ae-image-status" data-ae="image-status" role="status"></p>
+        <p class="ae-library-empty" data-ae="image-library-empty" hidden>لا توجد صور مطابقة للبحث والتصفية.</p>
+        <div class="ae-image-library" data-ae="image-library-results" role="list" aria-label="نتائج مكتبة الصور"></div>
+      </div>
+    </section>`;
+  document.body.appendChild(workspaceLayer);
 
   const previewExit = document.createElement("button");
   previewExit.type = "button";
@@ -1079,13 +1412,32 @@ function createPanel({
   hotspotDropPreview.hidden = true;
   viewer.container.appendChild(hotspotDropPreview);
 
-  const $ = (name) => panel.querySelector(`[data-ae="${name}"]`);
+  const $ = (name) => panel.querySelector(`[data-ae="${name}"]`) || workspaceLayer.querySelector(`[data-ae="${name}"]`);
   const els = {
+    headerScene: $("header-scene"),
+    headerHotspot: $("header-hotspot"),
     node: $("node"),
     cursor: $("cursor"),
     center: $("center"),
     link: $("link"),
     hotspots: $("hotspots"),
+    hotspotEmpty: $("hotspot-empty"),
+    emptyAdd: $("empty-add"),
+    emptyScenes: $("empty-scenes"),
+    emptyNearest: $("empty-nearest"),
+    hotspotSummary: $("hotspot-summary"),
+    summaryLabel: $("summary-label"),
+    summaryType: $("summary-type"),
+    summaryId: $("summary-id"),
+    summarySource: $("summary-source"),
+    summaryTarget: $("summary-target"),
+    summaryPosition: $("summary-position"),
+    summaryAppearance: $("summary-appearance"),
+    hotspotAdvanced: $("hotspot-advanced"),
+    advancedId: $("advanced-id"),
+    advancedLabel: $("advanced-label"),
+    advancedIcon: $("advanced-icon"),
+    advancedViewField: $("advanced-view-field"),
     out: $("out"),
     note: $("note"),
     draftState: $("draft-state"),
@@ -1094,10 +1446,25 @@ function createPanel({
     validationResults: $("validation-results"),
     connectivityPanels: $("connectivity-panels"),
     relationshipMap: $("relationship-map"),
+    mapScenesCount: $("map-scenes-count"),
+    mapLinksCount: $("map-links-count"),
+    mapUnreachableCount: $("map-unreachable-count"),
+    mapBrokenCount: $("map-broken-count"),
+    openMapWorkspace: $("open-map-workspace"),
+    mapZoomIn: $("map-zoom-in"),
+    mapZoomOut: $("map-zoom-out"),
+    mapFit: $("map-fit"),
+    mapReset: $("map-reset"),
+    mapZoomOutput: $("map-zoom-output"),
     undo: $("undo"),
     redo: $("redo"),
     saveStatus: $("save-status"),
     saveRetry: $("save-retry"),
+    resizeHandle: $("resize-handle"),
+    railExpand: $("rail-expand"),
+    railSave: $("rail-save"),
+    railTab: $("rail-tab"),
+    railValidation: $("rail-validation"),
     publish: $("publish"),
     restorePublished: $("restore-published"),
     publishHelp: $("publish-help"),
@@ -1121,6 +1488,10 @@ function createPanel({
     source: $("source"),
     target: $("target"),
     scenes: $("scenes"),
+    destinationSelect: $("destination-select"),
+    sceneSearch: $("scene-search"),
+    sceneViewToggle: $("scene-view-toggle"),
+    sceneSearchEmpty: $("scene-search-empty"),
     initialView: $("initial-view"),
     initialSet: $("initial-set"),
     initialCapture: $("initial-capture"),
@@ -1142,6 +1513,12 @@ function createPanel({
     tileDelete: $("tile-delete"),
     tileGenerateAll: $("tile-generate-all"),
     tileInfo: $("tile-info"),
+    tileRefresh: $("tile-refresh"),
+    tileSceneName: $("tile-scene-name"),
+    tileSourceResolution: $("tile-source-resolution"),
+    tileHighestResolution: $("tile-highest-resolution"),
+    tileVersion: $("tile-version"),
+    tileCount: $("tile-count"),
     imageManager: $("image-manager"),
     imageUpload: $("image-upload"),
     imageRefresh: $("image-refresh"),
@@ -1149,9 +1526,21 @@ function createPanel({
     imageFileInput: $("image-file-input"),
     imageHelp: $("image-help"),
     imageStatus: $("image-status"),
-    imagesUsed: $("images-used"),
-    imagesUnused: $("images-unused"),
-    imagesBroken: $("images-broken"),
+    imageLibraryResults: $("image-library-results"),
+    imageLibraryEmpty: $("image-library-empty"),
+    imageSearch: $("image-search"),
+    imageFilter: $("image-filter"),
+    imageSort: $("image-sort"),
+    imageViewToggle: $("image-view-toggle"),
+    imageTotalCount: $("image-total-count"),
+    imageUsedCount: $("image-used-count"),
+    imageUnusedCount: $("image-unused-count"),
+    imageBrokenCount: $("image-broken-count"),
+    imageMissingCount: $("image-missing-count"),
+    imageSelectionSummary: $("image-selection-summary"),
+    imageUploadCompact: $("image-upload-compact"),
+    imageRefreshCompact: $("image-refresh-compact"),
+    openImageWorkspace: $("open-image-workspace"),
     deleteHotspot: $("delete-hotspot"),
     duplicateHotspot: $("duplicate-hotspot"),
     orientationControls: $("orientation-controls"),
@@ -1212,6 +1601,217 @@ function createPanel({
     nadirUseGlobal: $("nadir-use-global"),
   };
 
+  let activeWorkspace = null;
+  let workspaceOpener = null;
+  let relationshipMapZoom = 1;
+  let renderedRelationshipSignature = "";
+
+  const workspacePanel = (name) => workspaceLayer.querySelector(`[data-workspace="${name}"]`);
+  const applyRelationshipMapZoom = () => {
+    const svg = els.relationshipMap.querySelector("svg");
+    if (svg) {
+      const width = Number(svg.getAttribute("width")) || 960;
+      const height = Number(svg.getAttribute("height")) || 540;
+      svg.style.width = `${width * relationshipMapZoom}px`;
+      svg.style.height = `${height * relationshipMapZoom}px`;
+    }
+    els.mapZoomOutput.value = `${Math.round(relationshipMapZoom * 100)}%`;
+  };
+  const closeWorkspace = ({ restoreFocus = true } = {}) => {
+    if (!activeWorkspace) return;
+    workspacePanel(activeWorkspace).hidden = true;
+    workspaceLayer.hidden = true;
+    document.body.classList.remove("ae-workspace-open");
+    activeWorkspace = null;
+    if (restoreFocus) workspaceOpener?.focus();
+    workspaceOpener = null;
+  };
+  const openWorkspace = (name, opener) => {
+    if (activeWorkspace) closeWorkspace({ restoreFocus: false });
+    activeWorkspace = name;
+    workspaceOpener = opener;
+    workspaceLayer.hidden = false;
+    for (const workspace of workspaceLayer.querySelectorAll("[data-workspace]")) {
+      workspace.hidden = workspace.dataset.workspace !== name;
+    }
+    document.body.classList.add("ae-workspace-open");
+    if (name === "relationship") {
+      renderTourAnalysis();
+      applyRelationshipMapZoom();
+    } else {
+      renderImageManager();
+    }
+    requestAnimationFrame(() => workspacePanel(name)?.focus());
+  };
+  workspaceLayer.addEventListener("click", (event) => {
+    if (event.target.closest("[data-workspace-close]")) closeWorkspace();
+  });
+  workspaceLayer.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeWorkspace();
+      return;
+    }
+    if (event.key !== "Tab" || !activeWorkspace) return;
+    const focusable = [...workspacePanel(activeWorkspace).querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex='-1'])")]
+      .filter((element) => !element.hidden && element.getClientRects().length);
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  });
+  els.openMapWorkspace.addEventListener("click", (event) => openWorkspace("relationship", event.currentTarget));
+  els.openImageWorkspace.addEventListener("click", (event) => openWorkspace("images", event.currentTarget));
+  els.mapZoomIn.addEventListener("click", () => { relationshipMapZoom = Math.min(2, relationshipMapZoom + 0.15); applyRelationshipMapZoom(); });
+  els.mapZoomOut.addEventListener("click", () => { relationshipMapZoom = Math.max(0.5, relationshipMapZoom - 0.15); applyRelationshipMapZoom(); });
+  els.mapReset.addEventListener("click", () => { relationshipMapZoom = 1; els.relationshipMap.scrollTo({ left: 0, top: 0 }); applyRelationshipMapZoom(); });
+  els.mapFit.addEventListener("click", () => {
+    const svg = els.relationshipMap.querySelector("svg");
+    if (!svg) return;
+    relationshipMapZoom = Math.min(1.5, Math.max(0.5, (els.relationshipMap.clientWidth - 24) / Number(svg.getAttribute("width"))));
+    applyRelationshipMapZoom();
+  });
+
+  const dockedMedia = window.matchMedia(`(min-width: ${EDITOR_DOCK_BREAKPOINT}px)`);
+  const minimizeButton = panel.querySelector(".ae-min");
+  const railTabs = new Map([
+    ["edit", ["ت", "التحرير"]],
+    ["scenes", ["م", "المشاهد"]],
+    ["assets", ["ص", "الصور والملفات"]],
+    ["inspection", ["ف", "الفحص"]],
+  ]);
+  let editorWidth = EDITOR_WIDTH_DEFAULT;
+  let editorCollapsed = false;
+  let autoSizeFrame = 0;
+  let resizeFrame = 0;
+  let pendingResizeWidth = null;
+  let resizeGesture = null;
+  let sceneBrowserListView = false;
+
+  try {
+    const storedWidth = Number(localStorage.getItem(EDITOR_WIDTH_KEY));
+    if (Number.isFinite(storedWidth) && storedWidth > 0) editorWidth = storedWidth;
+    editorCollapsed = localStorage.getItem(EDITOR_COLLAPSED_KEY) === "true";
+  } catch { /* UI state is optional. */ }
+
+  const editorWidthLimits = () => ({
+    min: EDITOR_WIDTH_MIN,
+    max: Math.max(EDITOR_WIDTH_MIN, Math.min(
+      EDITOR_WIDTH_MAX,
+      Math.floor(window.innerWidth * 0.42),
+      window.innerWidth - EDITOR_MIN_VIEWER_WIDTH
+    )),
+  });
+
+  const scheduleViewerAutoSize = () => {
+    cancelAnimationFrame(autoSizeFrame);
+    autoSizeFrame = requestAnimationFrame(() => {
+      autoSizeFrame = 0;
+      viewer.autoSize();
+    });
+  };
+
+  const syncSidebarLayout = () => {
+    const docked = dockedMedia.matches && !previewing;
+    const { min, max } = editorWidthLimits();
+    const appliedWidth = Math.min(max, Math.max(min, editorWidth));
+    panel.style.setProperty("--ae-sidebar-width", `${appliedWidth}px`);
+    document.body.style.setProperty(
+      "--ae-editor-layout-width",
+      `${docked ? (editorCollapsed ? EDITOR_COLLAPSED_WIDTH : appliedWidth) : 0}px`
+    );
+    els.resizeHandle.setAttribute("aria-valuemin", String(min));
+    els.resizeHandle.setAttribute("aria-valuemax", String(max));
+    els.resizeHandle.setAttribute("aria-valuenow", String(Math.round(appliedWidth)));
+    els.resizeHandle.setAttribute("aria-valuetext", `${Math.round(appliedWidth)} بكسل`);
+    scheduleViewerAutoSize();
+  };
+
+  const setEditorWidth = (width, { persist = false } = {}) => {
+    const { min, max } = editorWidthLimits();
+    editorWidth = Math.min(max, Math.max(min, Number(width) || EDITOR_WIDTH_DEFAULT));
+    syncSidebarLayout();
+    if (persist) {
+      try { localStorage.setItem(EDITOR_WIDTH_KEY, String(Math.round(editorWidth))); } catch { /* UI state is optional. */ }
+    }
+  };
+
+  const setEditorCollapsed = (collapsed, { persist = true } = {}) => {
+    editorCollapsed = !!collapsed;
+    panel.classList.toggle("is-collapsed", editorCollapsed);
+    minimizeButton.setAttribute("aria-expanded", String(!editorCollapsed));
+    minimizeButton.setAttribute("aria-label", editorCollapsed ? "توسيع الشريط الجانبي" : "تصغير الشريط الجانبي");
+    minimizeButton.title = editorCollapsed ? "توسيع الشريط الجانبي" : "تصغير الشريط الجانبي";
+    minimizeButton.textContent = editorCollapsed ? "+" : "−";
+    if (persist) {
+      try { localStorage.setItem(EDITOR_COLLAPSED_KEY, String(editorCollapsed)); } catch { /* UI state is optional. */ }
+    }
+    syncSidebarLayout();
+  };
+
+  const updateRailTab = (tabId) => {
+    const [shortLabel, label] = railTabs.get(tabId) || railTabs.get("edit");
+    els.railTab.textContent = shortLabel;
+    els.railTab.title = `القسم النشط: ${label}`;
+    els.railTab.setAttribute("aria-label", `القسم النشط: ${label}`);
+  };
+
+  panel.addEventListener("ae-tab-change", (event) => updateRailTab(event.detail.tabId));
+  updateRailTab(editorTabs.activeTab);
+  minimizeButton.addEventListener("click", () => setEditorCollapsed(!editorCollapsed));
+  els.railExpand.addEventListener("click", () => setEditorCollapsed(false));
+  els.resizeHandle.addEventListener("dblclick", () => setEditorWidth(EDITOR_WIDTH_DEFAULT, { persist: true }));
+  els.resizeHandle.addEventListener("keydown", (event) => {
+    if (!dockedMedia.matches || editorCollapsed) return;
+    const step = event.shiftKey ? 40 : 10;
+    let width = null;
+    if (event.key === "ArrowLeft") width = editorWidth + step;
+    else if (event.key === "ArrowRight") width = editorWidth - step;
+    else if (event.key === "Home") width = editorWidthLimits().min;
+    else if (event.key === "End") width = editorWidthLimits().max;
+    if (width == null) return;
+    event.preventDefault();
+    setEditorWidth(width, { persist: true });
+  });
+  els.resizeHandle.addEventListener("pointerdown", (event) => {
+    if (!dockedMedia.matches || editorCollapsed || event.button !== 0) return;
+    event.preventDefault();
+    resizeGesture = { pointerId: event.pointerId, startX: event.clientX, startWidth: editorWidth };
+    els.resizeHandle.setPointerCapture(event.pointerId);
+    document.body.classList.add("ae-resizing");
+  });
+  els.resizeHandle.addEventListener("pointermove", (event) => {
+    if (!resizeGesture || resizeGesture.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    pendingResizeWidth = resizeGesture.startWidth + resizeGesture.startX - event.clientX;
+    if (resizeFrame) return;
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0;
+      setEditorWidth(pendingResizeWidth);
+    });
+  });
+  const finishSidebarResize = (event) => {
+    if (!resizeGesture || resizeGesture.pointerId !== event.pointerId) return;
+    if (resizeFrame) {
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = 0;
+      setEditorWidth(pendingResizeWidth);
+    }
+    resizeGesture = null;
+    pendingResizeWidth = null;
+    document.body.classList.remove("ae-resizing");
+    if (els.resizeHandle.hasPointerCapture(event.pointerId)) els.resizeHandle.releasePointerCapture(event.pointerId);
+    setEditorWidth(editorWidth, { persist: true });
+  };
+  els.resizeHandle.addEventListener("pointerup", finishSidebarResize);
+  els.resizeHandle.addEventListener("pointercancel", finishSidebarResize);
+  dockedMedia.addEventListener("change", syncSidebarLayout);
+  window.addEventListener("resize", syncSidebarLayout);
+  document.addEventListener("fullscreenchange", scheduleViewerAutoSize);
+  setEditorCollapsed(editorCollapsed, { persist: false });
+
   const currentNodeId = () => tour.getCurrentNode()?.id ?? model.nodes[0]?.id ?? null;
   const localPublishingAvailable = ["localhost", "127.0.0.1", "0.0.0.0", "::1"]
     .includes(location.hostname);
@@ -1231,6 +1831,10 @@ function createPanel({
   let suppressViewerClickUntil = 0;
   let draggedHotspot = null;
   let draftSaveTimer = null;
+  let deferredDraftTimer = null;
+  let deferredAnalysisTimer = null;
+  let deferredTechnicalTimer = null;
+  let deferredHotspotPersistTimer = null;
   let draftSaveSequence = 0;
   let lastQueuedDraft = "";
   let failedDraft = null;
@@ -1244,13 +1848,28 @@ function createPanel({
   let duplicateActionUntil = 0;
   let sceneViewCapture = null;
   let thumbnailCapture = null;
+  let endDestinationSectionWorkflow = null;
+  let endSceneViewSectionWorkflow = null;
+  let endThumbnailSectionWorkflow = null;
   let thumbnailPreviewFrame = null;
+  let thumbnailPreviewObserver = null;
+  let thumbnailPreviewRenderToken = 0;
   const thumbnailRevisions = new Map();
   const tileStates = new Map();
   const processingTiles = new Set();
   let bulkTiles = false;
   let bulkAppearanceBusy = false;
   let bulkAppearanceUntil = 0;
+  const renderDiagnostics = new URLSearchParams(location.search).get("debugRender") === "1"
+    ? { full: 0, appearance: 0, position: 0, analysis: 0, relationshipMap: 0, imageLibrary: 0, tiles: 0 }
+    : null;
+  const countRenderDomain = (domain) => {
+    if (renderDiagnostics) {
+      renderDiagnostics[domain] += 1;
+      panel.dataset.renderDiagnostics = JSON.stringify(renderDiagnostics);
+    }
+  };
+  if (renderDiagnostics) window.__beitNhar8RenderDiagnostics = renderDiagnostics;
 
   function uniqueHotspotId() {
     const used = new Set(model.nodes.flatMap((node) =>
@@ -1377,19 +1996,50 @@ function createPanel({
   }
 
   let currentAnalysis = null;
+  let currentAnalysisSignature = "";
+
+  const issueDestination = (item) => {
+    if (item.hotspotIndex != null) return { tab: "edit", section: "appearance" };
+    const context = `${item.code || ""} ${item.message || ""}`;
+    if (/tile/i.test(context)) return { tab: "assets", section: "tiles" };
+    if (/panorama|thumbnail|image|الصورة|البانوراما/i.test(context)) return { tab: "assets", section: "images" };
+    if (/filmstrip|numbering|ترقيم|الشريط/i.test(context)) return { tab: "scenes", section: "filmstrip" };
+    if (/nadir|غطاء/i.test(context)) return { tab: "scenes", section: "nadir" };
+    if (/viewSettings|initialView|sceneView|zoom|pitch|levelCorrection|العرض|التكبير|الميل/i.test(context)) {
+      return { tab: "scenes", section: "scene-view" };
+    }
+    return item.sceneId ? { tab: "edit", section: "current-scene" } : { tab: "inspection", section: "validation" };
+  };
 
   const issueButton = (item) => {
     const scene = model.getNode(item.sceneId);
     const link = item.hotspotIndex != null ? model.listLinks(item.sceneId)[item.hotspotIndex] : null;
     const hotspotName = link?.data?.hotspotLabel || link?.data?.hotspotId ||
       (item.hotspotIndex != null ? `نقطة ${item.hotspotIndex + 1}` : "");
+    const destination = issueDestination(item);
     return `<button type="button" class="ae-validation-item" data-issue-scene="${escapeHtml(item.sceneId || "")}"` +
+      ` data-issue-tab="${destination.tab}" data-issue-section="${destination.section}"` +
       `${item.hotspotIndex != null ? ` data-issue-hotspot="${item.hotspotIndex}"` : ""}>` +
       `<b>${escapeHtml(scene?.name || item.sceneId || "الجولة")}${scene?.id ? ` <small>(${escapeHtml(scene.id)})</small>` : ""}</b>` +
       `${hotspotName ? `<span>${escapeHtml(hotspotName)}</span>` : ""}<small>${escapeHtml(item.message)}</small></button>`;
   };
 
   function renderRelationshipMap(analysis) {
+    if (!analysis || activeWorkspace !== "relationship") return;
+    countRenderDomain("relationshipMap");
+    const relationshipSignature = JSON.stringify({
+      scenes: model.nodes.map(({ id, name }) => ({ id, name })),
+      edges: analysis.connectivity.edges,
+      unreachable: analysis.connectivity.unreachable,
+      deadEnds: analysis.connectivity.deadEnds,
+    });
+    if (relationshipSignature === renderedRelationshipSignature && els.relationshipMap.querySelector("svg")) {
+      for (const node of els.relationshipMap.querySelectorAll("[data-map-scene]")) {
+        node.classList.toggle("is-current", node.dataset.mapScene === currentNodeId());
+        node.classList.toggle("is-selected", node.dataset.mapScene === currentNodeId());
+      }
+      return;
+    }
     const previousLeft = els.relationshipMap.scrollLeft;
     const previousTop = els.relationshipMap.scrollTop;
     const scenes = model.nodes;
@@ -1438,16 +2088,51 @@ function createPanel({
     els.relationshipMap.innerHTML = `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" aria-label="${scenes.length} مشاهد و${analysis.connectivity.edges.length} روابط">
       <defs><marker id="ae-map-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"></path></marker></defs>
       ${edges}${nodesMarkup}</svg>`;
+    renderedRelationshipSignature = relationshipSignature;
+    applyRelationshipMapZoom();
     els.relationshipMap.scrollLeft = previousLeft;
     els.relationshipMap.scrollTop = previousTop;
   }
 
   function renderTourAnalysis() {
+    countRenderDomain("analysis");
+    const analysisSignature = JSON.stringify({
+      scenes: model.nodes.map((scene) => ({
+        id: scene.id, name: scene.name, panorama: scene.panorama, thumbnail: scene.thumbnail,
+        tiles: scene.tiles, initialView: scene.initialView, viewSettings: scene.viewSettings,
+        links: model.listLinks(scene.id).map((link) => ({
+          nodeId: link.nodeId,
+          data: link.data ? {
+            hotspotId: link.data.hotspotId,
+            targetView: link.data.targetView, destinationView: link.data.destinationView,
+          } : null,
+        })),
+      })),
+      tourSettings: model.toConfiguration().tourSettings,
+      assets: managedImages.map(({ url, valid, hasThumbnail }) => ({ url, valid, hasThumbnail })),
+      thumbnails: managedThumbnailUrls,
+    });
+    if (currentAnalysis && analysisSignature === currentAnalysisSignature) {
+      renderRelationshipMap(currentAnalysis);
+      return currentAnalysis;
+    }
+    currentAnalysisSignature = analysisSignature;
     currentAnalysis = analyzeTourConfiguration(model.toConfiguration(), {
       assets: managedImages,
       thumbnailUrls: managedThumbnailUrls,
     });
     const { summary, connectivity, results } = currentAnalysis;
+    els.railValidation.hidden = summary.errorCount === 0;
+    els.railValidation.textContent = String(summary.errorCount);
+    els.railValidation.title = summary.errorCount
+      ? `${summary.errorCount} أخطاء تحقق`
+      : "لا توجد أخطاء تحقق";
+    els.railValidation.setAttribute("aria-label", els.railValidation.title);
+    accordion.setSummary(
+      "validation",
+      `${summary.errorCount} أخطاء · ${summary.warningCount} تحذيرات`,
+      `${summary.errorCount} أخطاء و${summary.warningCount} تحذيرات`
+    );
     els.validationSummary.innerHTML = `<b>${summary.totalScenes} مشاهد</b><span>${summary.totalNavigationHotspots} نقاط انتقال</span>` +
       `<span class="is-error">${summary.errorCount} أخطاء</span><span class="is-warning">${summary.warningCount} تحذيرات</span>` +
       `<span>${summary.unreachableSceneCount} غير قابلة للوصول</span>`;
@@ -1470,11 +2155,18 @@ function createPanel({
         sceneId: edge.sourceId, hotspotIndex: edge.hotspotIndex, hotspotId: edge.hotspotId,
         message: `الوجهة ${edge.targetId || "غير معروفة"} مفقودة أو تالفة.`,
       })).join("") : "<p>لا توجد.</p>") + "</section>";
+    els.mapScenesCount.textContent = String(summary.totalScenes);
+    els.mapLinksCount.textContent = String(summary.totalNavigationHotspots);
+    els.mapUnreachableCount.textContent = String(summary.unreachableSceneCount);
+    els.mapBrokenCount.textContent = String(connectivity.brokenLinks.length);
     renderRelationshipMap(currentAnalysis);
     return currentAnalysis;
   }
 
-  function openAnalysisLocation(sceneId, hotspotIndex = null) {
+  function openAnalysisLocation(sceneId, hotspotIndex = null, { tab = "edit", section = null } = {}) {
+    editorTabs.activate(tab);
+    if (section) accordion.revealRequired(section);
+    if (section && tab !== "edit") requestAnimationFrame(() => accordion.sections.get(section)?.button.focus());
     if (!model.getNode(sceneId)) return;
     selectedIndex = hotspotIndex != null && model.listLinks(sceneId)[hotspotIndex] ? hotspotIndex : -1;
     if (currentNodeId() === sceneId) {
@@ -1487,7 +2179,11 @@ function createPanel({
 
   function setSaveStatus(state, message) {
     els.saveStatus.dataset.state = state;
-    els.saveStatus.textContent = message;
+    els.saveStatus.textContent = state === "failed" ? "فشل الحفظ" : message;
+    els.saveStatus.title = state === "failed" ? message : "";
+    els.railSave.dataset.state = state;
+    els.railSave.title = state === "failed" ? message : els.saveStatus.textContent;
+    els.railSave.setAttribute("aria-label", els.railSave.title);
     els.saveRetry.hidden = state !== "failed";
   }
 
@@ -1549,6 +2245,39 @@ function createPanel({
       ? "معاينة المسودة — غير منشورة"
       : "معاينة المسودة — مطابقة للمنشور";
     return { draft, validation, dirty };
+  }
+
+  function scheduleDraftState(delay = 180) {
+    clearTimeout(deferredDraftTimer);
+    deferredDraftTimer = setTimeout(() => {
+      deferredDraftTimer = null;
+      updateDraftState();
+    }, delay);
+  }
+
+  function scheduleTourAnalysis(delay = 240) {
+    clearTimeout(deferredAnalysisTimer);
+    deferredAnalysisTimer = setTimeout(() => {
+      deferredAnalysisTimer = null;
+      renderTourAnalysis();
+    }, delay);
+  }
+
+  function scheduleTechnicalOutput(delay = 120) {
+    clearTimeout(deferredTechnicalTimer);
+    deferredTechnicalTimer = setTimeout(() => {
+      deferredTechnicalTimer = null;
+      const nodeId = currentNodeId();
+      els.out.textContent = nodeId ? model.serializeNode(nodeId) : "—";
+    }, delay);
+  }
+
+  function scheduleHotspotPersistence(delay = 180) {
+    clearTimeout(deferredHotspotPersistTimer);
+    deferredHotspotPersistTimer = setTimeout(() => {
+      deferredHotspotPersistTimer = null;
+      persistHotspots(model.nodes);
+    }, delay);
   }
 
   function restoreHistory(index) {
@@ -1644,14 +2373,29 @@ function createPanel({
     updateDraftState();
   }
 
+  function filterDestinationScenes() {
+    const query = els.sceneSearch.value.trim().toLocaleLowerCase("ar");
+    let visible = 0;
+    for (const scene of els.scenes.querySelectorAll("[data-scene-search]")) {
+      const matches = !query || scene.dataset.sceneSearch.includes(query);
+      scene.hidden = !matches;
+      if (matches) visible += 1;
+    }
+    els.sceneSearchEmpty.hidden = visible > 0;
+    els.scenes.classList.toggle("is-list", sceneBrowserListView);
+    els.sceneViewToggle.textContent = sceneBrowserListView ? "عرض شبكة" : "عرض قائمة";
+    els.sceneViewToggle.setAttribute("aria-pressed", String(sceneBrowserListView));
+  }
+
   function render() {
+    countRenderDomain("full");
     const nodeId = currentNodeId();
     const links = nodeId ? model.listLinks(nodeId) : [];
 
-    if (selectedIndex >= links.length) selectedIndex = 0;
+    if (selectedIndex >= links.length) selectedIndex = -1;
 
     els.node.textContent = nodeId ?? "—";
-    els.out.textContent = nodeId ? model.serializeNode(nodeId) : "—";
+    scheduleTechnicalOutput();
 
     els.link.innerHTML = links.length
       ? (selectedIndex < 0 ? `<option value="" selected>لا توجد نقطة محددة</option>` : "") +
@@ -1664,6 +2408,10 @@ function createPanel({
     const selectedLink = hasSelection ? links[selectedIndex] : null;
     const validNavigationSelection = hasSelection && model.listEditableNavigationHotspots()
       .some(({ link }) => link === selectedLink);
+    els.hotspotEmpty.hidden = hasSelection;
+    els.hotspotSummary.hidden = !hasSelection;
+    els.hotspotAdvanced.hidden = !hasSelection;
+    els.emptyNearest.disabled = !links.length;
     const sourceNode = nodeId ? model.getNode(nodeId) : null;
     const targetNode = selectedLink ? model.getNode(selectedLink.nodeId) : null;
     const appearance = hasSelection
@@ -1674,10 +2422,53 @@ function createPanel({
     ringOnGround = appearance.ground;
     hotspotOrientation = appearance.orientation;
     hotspotAngle = appearance.angle;
+    const styleLabel = HOTSPOT_VARIANTS.find(({ id }) => id === appearance.style)?.label || appearance.style;
+    const hotspotLabel = selectedLink?.data?.hotspotLabel || targetNode?.name || selectedLink?.nodeId || "—";
+    const hotspotId = selectedLink?.data?.hotspotId || "—";
+    const yaw = selectedLink?.position?.yaw ?? "—";
+    const pitch = selectedLink?.position?.pitch ?? "—";
+    if (hasSelection) {
+      const summaryValues = [
+        [els.summaryLabel, hotspotLabel],
+        [els.summaryId, hotspotId],
+        [els.summaryPosition, `الانحراف ${yaw} · الميل ${pitch}`],
+        [els.summaryAppearance, `${styleLabel} · ${appearance.size}px · ${appearance.angle}°`],
+      ];
+      for (const [element, value] of summaryValues) {
+        element.textContent = value;
+        element.title = value;
+      }
+      els.summaryType.textContent = "نقطة انتقال";
+      els.summarySource.textContent = sourceNode?.name || nodeId || "—";
+      els.summarySource.title = sourceNode ? `${sourceNode.name} (${sourceNode.id})` : "";
+      els.summaryTarget.textContent = targetNode?.name || selectedLink.nodeId || "—";
+      els.summaryTarget.title = targetNode ? `${targetNode.name} (${targetNode.id})` : selectedLink.nodeId;
+      els.summaryTarget.disabled = !targetNode;
+      els.advancedId.textContent = hotspotId;
+      els.advancedId.title = hotspotId;
+      els.advancedLabel.textContent = selectedLink.data?.hotspotLabel || "— (غير محددة)";
+      els.advancedLabel.title = selectedLink.data?.hotspotLabel || "";
+      els.advancedIcon.textContent = selectedLink.data?.hotspotIcon || "— (الافتراضية)";
+      els.advancedIcon.title = selectedLink.data?.hotspotIcon || "";
+      els.advancedViewField.textContent = selectedLink.data?.targetView
+        ? "targetView"
+        : selectedLink.data?.destinationView
+          ? "destinationView (قديم)"
+          : "— (غير محدد)";
+    }
+    els.headerScene.textContent = sourceNode ? `المشهد: ${sourceNode.name}` : "المشهد: —";
+    els.headerScene.title = sourceNode ? `${sourceNode.name} (${sourceNode.id})` : "";
+    els.headerHotspot.textContent = hasSelection
+      ? `النقطة ${selectedIndex + 1}: ${selectedLink.data?.hotspotLabel || targetNode?.name || selectedLink.nodeId}`
+      : "لا توجد نقطة محددة";
+    accordion.setSummary("current-scene", sourceNode?.name || "لا يوجد مشهد", sourceNode ? `${sourceNode.name} (${sourceNode.id})` : "لا يوجد مشهد حالي");
+    accordion.setSummary("hotspots", hasSelection ? hotspotLabel : "لا توجد نقطة محددة", hasSelection ? `${hotspotLabel} (${hotspotId})` : "لا توجد نقطة تفاعلية محددة");
+    accordion.setSummary("appearance", hasSelection ? `${styleLabel} · ${appearance.size}px · ${appearance.angle}°` : "غير متاح");
+    accordion.setSummary("destination", targetNode?.name || "لا توجد وجهة", targetNode ? `${targetNode.name} (${targetNode.id})` : "لا توجد وجهة محددة");
     els.centerBtn.disabled = !hasSelection;
     els.goto.disabled = !hasSelection;
     els.deleteHotspot.disabled = !hasSelection;
-    els.deleteHotspot.textContent = "Delete hotspot";
+    els.deleteHotspot.textContent = "حذف";
     els.duplicateHotspot.disabled = !hasSelection;
     els.hotspots.innerHTML = links.length
       ? links
@@ -1694,30 +2485,45 @@ function createPanel({
       : `<p>لا توجد نقاط انتقال في هذا المشهد.</p>`;
     els.source.textContent = sourceNode ? `${sourceNode.name} (${sourceNode.id})` : "—";
     els.target.textContent = targetNode ? `${targetNode.name} (${targetNode.id})` : "—";
+    const destinationOrder = model.getFilmstripSettings().order;
+    els.destinationSelect.innerHTML = `<option value="">${hasSelection ? "اختر مشهد الوجهة" : "حدد نقطة أولًا"}</option>` + model.nodes
+      .map((scene, index) => {
+        const self = scene.id === nodeId;
+        const broken = !!sceneImageError(scene);
+        const number = destinationOrder.indexOf(scene.id) + 1 || index + 1;
+        return `<option value="${escapeHtml(scene.id)}"${self || broken ? " disabled" : ""}>${number}. ${escapeHtml(scene.name)} · ${escapeHtml(scene.id)}${self ? " · المشهد الحالي" : ""}${broken ? " · صورة غير صالحة" : ""}</option>`;
+      }).join("");
+    els.destinationSelect.value = hasSelection && targetNode ? targetNode.id : "";
+    els.destinationSelect.disabled = !hasSelection;
     els.scenes.innerHTML = model.nodes
-      .map((scene) => {
+      .map((scene, index) => {
         const active = scene.id === selectedLink?.nodeId;
         const self = scene.id === nodeId;
+        const broken = !!sceneImageError(scene);
+        const unavailable = !hasSelection || self || broken;
+        const number = destinationOrder.indexOf(scene.id) + 1 || index + 1;
         return `
-          <button type="button" class="ae-scene${active ? " is-active" : ""}${self ? " is-self" : ""}"
-            data-scene-id="${scene.id}" data-hotspot-drag-scene="${scene.id}" draggable="true"
-            aria-pressed="${active}" aria-disabled="${!hasSelection}">
-            <img src="${scene.panorama}" alt="" loading="lazy">
-            <span><b>${scene.name}</b><small>${scene.id}${self ? " · المشهد الحالي" : ""}</small></span>
+          <button type="button" class="ae-scene${active ? " is-active" : ""}${self ? " is-self" : ""}${broken ? " is-broken" : ""}"
+            data-scene-id="${escapeHtml(scene.id)}" data-scene-search="${escapeHtml(`${scene.name} ${scene.id}`.toLocaleLowerCase("ar"))}"
+            data-hotspot-drag-scene="${escapeHtml(scene.id)}" draggable="true"
+            aria-pressed="${active}" aria-disabled="${unavailable}" aria-label="${escapeHtml(`${number}. ${scene.name}${active ? "، الوجهة الحالية" : ""}${self ? "، المشهد المصدر غير متاح" : ""}${broken ? "، صورة غير صالحة" : ""}`)}">
+            <img src="${escapeHtml(scene.panorama)}" alt="" loading="lazy">
+            <span><b><em>${number}</em>${escapeHtml(scene.name)}</b><small>${escapeHtml(scene.id)}</small>${active ? "<i>الوجهة الحالية</i>" : ""}${self ? "<i>المشهد المصدر · غير متاح</i>" : ""}${broken ? "<i>صورة غير صالحة · غير متاح</i>" : ""}</span>
           </button>`;
       })
       .join("");
+    filterDestinationScenes();
 
     const initialView = nodeId ? model.getInitialView(nodeId) : null;
     els.initialView.textContent = initialView
-      ? `yaw ${initialView.yaw} · pitch ${initialView.pitch} · zoom ${initialView.zoom}%`
+      ? `الانحراف ${initialView.yaw} · الميل ${initialView.pitch} · التقريب ${initialView.zoom}%`
       : "— (غير محدد)";
     els.initialPreview.disabled = !initialView;
     els.initialReset.disabled = !initialView;
     els.initialCapture.hidden = sceneViewCapture?.nodeId !== nodeId;
     const thumbnailView = sourceNode?.thumbnailView;
     els.thumbnailView.textContent = thumbnailView
-      ? `yaw ${norm360(toDeg(thumbnailView.yaw))}° · pitch ${toDeg(thumbnailView.pitch)}° · zoom ${thumbnailView.zoom}%`
+      ? `الانحراف ${norm360(toDeg(thumbnailView.yaw))}° · الميل ${toDeg(thumbnailView.pitch)}° · التقريب ${thumbnailView.zoom}%`
       : "— (السلوك الحالي)";
     els.thumbnailCapture.hidden = thumbnailCapture?.nodeId !== nodeId;
     els.initialSet.disabled = !!thumbnailCapture;
@@ -1747,11 +2553,30 @@ function createPanel({
     els.numberingPrefix.disabled = !numbering.enabled;
     els.numberingLanguage.disabled = !numbering.enabled || numbering.prefixMode === "none";
     const tileState = tileStates.get(nodeId);
-    els.tileStatus.textContent = processingTiles.has(nodeId) ? "Processing" : ({ ready: "Tiles ready", missing: "Tiles missing", outdated: "Tiles outdated", incomplete: "Tile files incomplete", "original-invalid": "Original panorama invalid", "original-missing": "Original panorama missing", failed: "Processing failed" }[tileState?.status] || "Tiles missing");
-    els.tileInfo.textContent = tileState?.manifest ? JSON.stringify(tileState.manifest, null, 2) : (tileState?.error || "—");
-    els.tileGenerate.textContent = tileState?.manifest ? "Regenerate tiles" : "Generate tiles";
-    els.tileGenerate.disabled = processingTiles.has(nodeId) || bulkTiles || !localPublishingAvailable;
-    els.tileDelete.disabled = processingTiles.has(nodeId) || bulkTiles || !tileState?.manifest || !localPublishingAvailable;
+    const tileProcessing = processingTiles.has(nodeId);
+    const tileStatusKey = tileProcessing ? "processing" : (tileState?.status || "missing");
+    const tileStatusLabels = { processing: "قيد المعالجة", ready: "جاهزة", missing: "مفقودة", outdated: "قديمة", incomplete: "غير مكتملة", "original-invalid": "الصورة الأصلية غير صالحة", "original-missing": "الصورة الأصلية مفقودة", failed: "فشل المعالجة" };
+    const tileManifest = tileState?.manifest;
+    const sourceImage = managedImages.find((image) => image.url === sourceNode?.panorama);
+    const sourceWidth = tileManifest?.sourceWidth || sourceImage?.width;
+    const sourceHeight = tileManifest?.sourceHeight || sourceImage?.height;
+    const highestLevel = tileManifest?.levels?.reduce((highest, level) => !highest || level.width * level.height > highest.width * highest.height ? level : highest, null);
+    const tileCount = tileManifest?.levels?.reduce((sum, level) => sum + (Number(level.columns) || 0) * (Number(level.rows) || 0), 0);
+    const tileNeedsAction = ["failed", "original-invalid", "original-missing"].includes(tileState?.status) || tileProcessing;
+    if (tileNeedsAction) accordion.revealRequired("tiles", tileProcessing ? "tile-processing" : "tile-error");
+    els.tileSceneName.textContent = sourceNode?.name || "—";
+    els.tileStatus.textContent = tileStatusLabels[tileStatusKey] || tileStatusLabels.missing;
+    els.tileStatus.dataset.state = tileStatusKey;
+    els.tileSourceResolution.textContent = sourceWidth && sourceHeight ? `${sourceWidth} × ${sourceHeight}` : "—";
+    els.tileHighestResolution.textContent = highestLevel ? `${highestLevel.width} × ${highestLevel.height}` : "—";
+    els.tileVersion.textContent = tileManifest?.version || sourceNode?.tiles?.version || "—";
+    els.tileCount.textContent = Number.isFinite(tileCount) ? String(tileCount) : "—";
+    accordion.setSummary("tiles", els.tileStatus.textContent);
+    els.tileInfo.textContent = tileManifest ? JSON.stringify(tileManifest, null, 2) : (tileState?.error || "—");
+    els.tileGenerate.textContent = tileProcessing ? "قيد المعالجة…" : tileStatusKey === "failed" ? "إعادة المحاولة" : ["original-invalid", "original-missing"].includes(tileStatusKey) ? "فحص Tiles" : ["ready", "outdated", "incomplete"].includes(tileStatusKey) ? "إعادة إنشاء Tiles" : "إنشاء Tiles";
+    els.tileGenerate.disabled = tileProcessing || bulkTiles || !localPublishingAvailable || !sourceNode;
+    els.tileRefresh.disabled = tileProcessing || bulkTiles || !localPublishingAvailable;
+    els.tileDelete.disabled = tileProcessing || bulkTiles || !tileManifest || !localPublishingAvailable;
     els.tileGenerateAll.disabled = bulkTiles || processingTiles.size > 0 || !localPublishingAvailable;
 
     const sceneSettings = nodeId ? model.getSceneSettings(nodeId) : normaliseSceneSettings();
@@ -1827,6 +2652,7 @@ function createPanel({
       swatch.classList.toggle("is-active", active);
       swatch.setAttribute("aria-pressed", String(active));
     }
+    els.variants.hidden = !hasSelection;
     const orientationCompatible = ["pin", "filled", "ring"].includes(hotspotVariant);
     els.sizeControls.hidden = !hasSelection || !["filled", "ring"].includes(hotspotVariant);
     els.ringControls.hidden = !hasSelection || hotspotVariant !== "ring";
@@ -1856,16 +2682,45 @@ function createPanel({
     } else {
       const v = hasSelection ? model.getDestinationView(nodeId, selectedIndex) : null;
       els.dest.textContent = v
-        ? `yaw ${v.yaw} · pitch ${v.pitch} · zoom ${v.zoom ?? "افتراضي"}`
+        ? `الانحراف ${v.yaw} · الميل ${v.pitch} · التقريب ${v.zoom ?? "افتراضي"}`
         : "— (سلوك PSV الافتراضي)";
       els.destSet.disabled = !hasSelection;
       els.destClear.disabled = !v;
     }
 
     syncRenderedHotspots();
-    renderImageManager();
-    renderTourAnalysis();
-    updateDraftState();
+    scheduleTourAnalysis();
+    scheduleDraftState();
+  }
+
+  function renderTileSummary() {
+    countRenderDomain("tiles");
+    const nodeId = currentNodeId();
+    const sourceNode = model.getNode(nodeId);
+    const tileState = tileStates.get(nodeId);
+    const processing = processingTiles.has(nodeId);
+    const status = processing ? "processing" : (tileState?.status || "missing");
+    const labels = { processing: "قيد المعالجة", ready: "جاهزة", missing: "مفقودة", outdated: "قديمة", incomplete: "غير مكتملة", "original-invalid": "الصورة الأصلية غير صالحة", "original-missing": "الصورة الأصلية مفقودة", failed: "فشل المعالجة" };
+    const manifest = tileState?.manifest;
+    const sourceImage = managedImages.find((image) => image.url === sourceNode?.panorama);
+    const sourceWidth = manifest?.sourceWidth || sourceImage?.width;
+    const sourceHeight = manifest?.sourceHeight || sourceImage?.height;
+    const highest = manifest?.levels?.reduce((best, level) => !best || level.width * level.height > best.width * best.height ? level : best, null);
+    const count = manifest?.levels?.reduce((sum, level) => sum + (Number(level.columns) || 0) * (Number(level.rows) || 0), 0);
+    els.tileSceneName.textContent = sourceNode?.name || "—";
+    els.tileStatus.textContent = labels[status] || labels.missing;
+    els.tileStatus.dataset.state = status;
+    els.tileSourceResolution.textContent = sourceWidth && sourceHeight ? `${sourceWidth} × ${sourceHeight}` : "—";
+    els.tileHighestResolution.textContent = highest ? `${highest.width} × ${highest.height}` : "—";
+    els.tileVersion.textContent = manifest?.version || sourceNode?.tiles?.version || "—";
+    els.tileCount.textContent = Number.isFinite(count) ? String(count) : "—";
+    els.tileInfo.textContent = manifest ? JSON.stringify(manifest, null, 2) : (tileState?.error || "—");
+    els.tileGenerate.textContent = processing ? "قيد المعالجة…" : status === "failed" ? "إعادة المحاولة" : ["original-invalid", "original-missing"].includes(status) ? "فحص Tiles" : ["ready", "outdated", "incomplete"].includes(status) ? "إعادة إنشاء Tiles" : "إنشاء Tiles";
+    els.tileGenerate.disabled = processing || bulkTiles || !localPublishingAvailable || !sourceNode;
+    els.tileRefresh.disabled = processing || bulkTiles || !localPublishingAvailable;
+    els.tileDelete.disabled = processing || bulkTiles || !manifest || !localPublishingAvailable;
+    els.tileGenerateAll.disabled = bulkTiles || processingTiles.size > 0 || !localPublishingAvailable;
+    accordion.setSummary("tiles", els.tileStatus.textContent);
   }
 
   /** نقل السهم المحدد إلى إحداثيات معيّنة وتطبيقها فورًا على العارض. */
@@ -1932,6 +2787,7 @@ function createPanel({
     tour.updateNode({ id: sourceNodeId, links: model.listLinks(sourceNodeId) });
     // تحديث العقدة قد يطلق node-changed للمشهد نفسه؛ أعد اختيار النقطة الجديدة بعده.
     selectedIndex = newIndex;
+    editorTabs.activate("edit");
     render();
     requestAnimationFrame(() => {
       if (currentNodeId() !== sourceNodeId || !model.listLinks(sourceNodeId)[newIndex]) return;
@@ -1967,7 +2823,7 @@ function createPanel({
     document.body.classList.remove("ae-hotspot-scene-dragging");
   }
 
-  panel.addEventListener("dragstart", (event) => {
+  const handleHotspotSceneDragStart = (event) => {
     const thumbnail = event.target.closest("[data-hotspot-drag-scene]");
     if (!thumbnail || !localPublishingAvailable) return;
     const targetNodeId = thumbnail.dataset.hotspotDragScene;
@@ -1988,9 +2844,12 @@ function createPanel({
     event.dataTransfer.setData("text/x-beit-nhar-8-scene", targetNodeId);
     event.dataTransfer.setData("text/plain", targetNodeId);
     document.body.classList.add("ae-hotspot-scene-dragging");
-  });
+  };
 
-  panel.addEventListener("dragend", () => cancelHotspotSceneDrag());
+  panel.addEventListener("dragstart", handleHotspotSceneDragStart);
+  workspaceLayer.addEventListener("dragstart", handleHotspotSceneDragStart);
+  panel.addEventListener("dragend", cancelHotspotSceneDrag);
+  workspaceLayer.addEventListener("dragend", cancelHotspotSceneDrag);
 
   viewer.container.addEventListener("dragover", (event) => {
     const drag = hotspotSceneDrag;
@@ -2045,6 +2904,7 @@ function createPanel({
     document.body.classList.toggle("ae-preview", value);
     previewExit.hidden = !value;
     previewBadge.hidden = !value;
+    syncSidebarLayout();
     if (!value) render();
   }
 
@@ -2066,31 +2926,41 @@ function createPanel({
   const analysisClick = (event) => {
     const item = event.target.closest("[data-issue-scene]");
     if (!item) return;
-    openAnalysisLocation(item.dataset.issueScene, item.dataset.issueHotspot != null ? Number(item.dataset.issueHotspot) : null);
+    openAnalysisLocation(
+      item.dataset.issueScene,
+      item.dataset.issueHotspot != null ? Number(item.dataset.issueHotspot) : null,
+      { tab: item.dataset.issueTab || "inspection", section: item.dataset.issueSection || "validation" }
+    );
   };
   els.validationResults.addEventListener("click", analysisClick);
   els.connectivityPanels.addEventListener("click", analysisClick);
   els.relationshipMap.addEventListener("click", (event) => {
     const edge = event.target.closest("[data-map-source]");
     if (edge) {
-      openAnalysisLocation(edge.dataset.mapSource, Number(edge.dataset.mapHotspot));
+      closeWorkspace({ restoreFocus: false });
+      openAnalysisLocation(edge.dataset.mapSource, Number(edge.dataset.mapHotspot), { tab: "edit", section: "appearance" });
       return;
     }
     const scene = event.target.closest("[data-map-scene]");
-    if (scene) openAnalysisLocation(scene.dataset.mapScene);
+    if (scene) {
+      closeWorkspace({ restoreFocus: false });
+      openAnalysisLocation(scene.dataset.mapScene, null, { tab: "edit", section: "current-scene" });
+    }
   });
   els.relationshipMap.addEventListener("keydown", (event) => {
     if (!["Enter", " "].includes(event.key)) return;
     const edge = event.target.closest("[data-map-source]");
     if (edge) {
       event.preventDefault();
-      openAnalysisLocation(edge.dataset.mapSource, Number(edge.dataset.mapHotspot));
+      closeWorkspace({ restoreFocus: false });
+      openAnalysisLocation(edge.dataset.mapSource, Number(edge.dataset.mapHotspot), { tab: "edit", section: "appearance" });
       return;
     }
     const scene = event.target.closest("[data-map-scene]");
     if (!scene) return;
     event.preventDefault();
-    openAnalysisLocation(scene.dataset.mapScene);
+    closeWorkspace({ restoreFocus: false });
+    openAnalysisLocation(scene.dataset.mapScene, null, { tab: "edit", section: "current-scene" });
   });
 
   els.publish.addEventListener("click", async () => {
@@ -2151,9 +3021,22 @@ function createPanel({
   document.addEventListener("keydown", (event) => {
     const modifier = event.metaKey || event.ctrlKey;
     const typing = event.target instanceof Element && !!event.target.closest("input, textarea, select, [contenteditable='true']");
+    if (modifier && event.shiftKey && event.key.toLowerCase() === "e" && !typing && !previewing) {
+      event.preventDefault();
+      setEditorCollapsed(!editorCollapsed);
+      return;
+    }
     if (event.key === "Escape" && (sceneViewCapture || thumbnailCapture)) {
       event.preventDefault();
       const capture = thumbnailCapture || sceneViewCapture;
+      if (thumbnailCapture) {
+        stopThumbnailPreviewLifecycle();
+        endThumbnailSectionWorkflow?.();
+        endThumbnailSectionWorkflow = null;
+      } else {
+        endSceneViewSectionWorkflow?.();
+        endSceneViewSectionWorkflow = null;
+      }
       thumbnailCapture = null;
       sceneViewCapture = null;
       if (currentNodeId() === capture.nodeId) {
@@ -2232,7 +3115,51 @@ function createPanel({
     });
   }
 
-  function applySelectedAppearance() {
+  function renderHotspotAppearance() {
+    countRenderDomain("appearance");
+    const nodeId = currentNodeId();
+    const link = model.listLinks(nodeId)[selectedIndex];
+    if (!link) return;
+    const appearance = model.getHotspotAppearance(nodeId, selectedIndex);
+    const styleLabel = HOTSPOT_VARIANTS.find(({ id }) => id === appearance.style)?.label || appearance.style;
+    els.summaryAppearance.textContent = `${styleLabel} · ${appearance.size}px · ${appearance.angle}°`;
+    els.summaryAppearance.title = els.summaryAppearance.textContent;
+    accordion.setSummary("appearance", els.summaryAppearance.textContent);
+    els.size.value = String(appearance.size);
+    els.sizeOut.value = `${appearance.size}px`;
+    els.sizeMinus.disabled = appearance.size <= 20;
+    els.sizePlus.disabled = appearance.size >= 90;
+    els.ringGround.checked = appearance.ground;
+    els.orientation.value = appearance.orientation;
+    els.angle.value = String(appearance.angle);
+    els.angleOut.value = `${appearance.angle}°`;
+    els.angleMinus.disabled = appearance.angle <= 0;
+    els.anglePlus.disabled = appearance.angle >= HOTSPOT_ANGLE_MAX;
+    els.sizeControls.hidden = !["filled", "ring"].includes(appearance.style);
+    els.ringControls.hidden = appearance.style !== "ring";
+    els.orientationControls.hidden = !["pin", "filled", "ring"].includes(appearance.style);
+    syncRenderedHotspots();
+  }
+
+  function renderHotspotPosition() {
+    countRenderDomain("position");
+    const link = model.listLinks(currentNodeId())[selectedIndex];
+    if (!link) return;
+    const value = `الانحراف ${link.position?.yaw ?? "—"} · الميل ${link.position?.pitch ?? "—"}`;
+    els.summaryPosition.textContent = value;
+    els.summaryPosition.title = value;
+    syncRenderedHotspots();
+  }
+
+  function commitTargetedHotspotEdit({ connectivity = false } = {}) {
+    setSaveStatus("unsaved", "تغييرات غير محفوظة");
+    scheduleHotspotPersistence();
+    scheduleTechnicalOutput();
+    scheduleDraftState();
+    if (connectivity) scheduleTourAnalysis();
+  }
+
+  function applySelectedAppearance({ commit = true } = {}) {
     const nodeId = currentNodeId();
     if (!nodeId || !model.listLinks(nodeId)[selectedIndex]) return;
     model.setHotspotAppearance(nodeId, selectedIndex, {
@@ -2242,16 +3169,9 @@ function createPanel({
       orientation: hotspotOrientation,
       angle: hotspotAngle,
     });
-    persistHotspots(model.nodes);
-    syncRenderedHotspots();
-    els.out.textContent = model.serializeNode(nodeId);
-    els.size.value = String(hotspotSize);
-    els.sizeOut.value = `${hotspotSize}px`;
-    els.sizeMinus.disabled = hotspotSize <= 20;
-    els.sizePlus.disabled = hotspotSize >= 90;
-    els.angleMinus.disabled = hotspotAngle <= 0;
-    els.anglePlus.disabled = hotspotAngle >= HOTSPOT_ANGLE_MAX;
-    updateDraftState();
+    renderHotspotAppearance();
+    if (commit) commitTargetedHotspotEdit();
+    else setSaveStatus("unsaved", "تغييرات غير محفوظة");
   }
 
   /* PSV يعيد إنشاء عناصر الروابط عند تغيير المشهد أو تحديث عقدة. */
@@ -2300,7 +3220,7 @@ function createPanel({
       });
       drag.element.style.translate = `${dx}px ${dy}px`;
       drag.element.classList.add("is-editor-dragging");
-      els.cursor.textContent = `yaw ${norm360(toDeg(position.spherical.yaw))}°  ·  pitch ${toDeg(position.spherical.pitch)}°`;
+      els.cursor.textContent = `الانحراف ${norm360(toDeg(position.spherical.yaw))}° · الميل ${toDeg(position.spherical.pitch)}°`;
     }
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -2315,9 +3235,9 @@ function createPanel({
     drag.element.classList.remove("is-editor-dragging");
     if (drag.moved) {
       suppressViewerClickUntil = performance.now() + 500;
-      persistHotspots(model.nodes);
       tour.updateNode({ id: drag.nodeId, links: model.listLinks(drag.nodeId) });
-      render();
+      renderHotspotPosition();
+      commitTargetedHotspotEdit();
       note("تم نقل نقطة الانتقال وحفظ موضعها.");
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -2332,7 +3252,7 @@ function createPanel({
     drag.element.style.removeProperty("translate");
     drag.element.classList.remove("is-editor-dragging");
     tour.updateNode({ id: drag.nodeId, links: model.listLinks(drag.nodeId) });
-    render();
+    renderHotspotPosition();
   }, true);
 
   viewer.container.addEventListener(
@@ -2349,6 +3269,7 @@ function createPanel({
       deletePending = null;
       if (hotspot) {
         selectedIndex = Number(hotspot.dataset.hotspotIndex);
+        editorTabs.activate("edit");
         render();
         if (!previewing) {
           event.preventDefault();
@@ -2380,8 +3301,9 @@ function createPanel({
 
   els.size.addEventListener("input", () => {
     hotspotSize = Number(els.size.value);
-    applySelectedAppearance();
+    applySelectedAppearance({ commit: false });
   });
+  els.size.addEventListener("change", () => commitTargetedHotspotEdit());
 
   els.sizeMinus.addEventListener("click", () => {
     hotspotSize = Math.max(20, hotspotSize - 1);
@@ -2417,7 +3339,7 @@ function createPanel({
     render();
     bulkAppearanceBusy = false;
     render();
-    note(`Applied ${kind} to ${affected} hotspots`);
+    note(kind === "size" ? `طُبّق الحجم على ${affected} نقطة` : `طُبّقت الزاوية على ${affected} نقطة`);
   }
 
   els.applySizeAll.addEventListener("click", () => runBulkAppearance("size"));
@@ -2451,8 +3373,9 @@ function createPanel({
           : "angled";
     els.orientation.value = hotspotOrientation;
     els.angleOut.value = `${hotspotAngle}°`;
-    applySelectedAppearance();
+    applySelectedAppearance({ commit: false });
   });
+  els.angle.addEventListener("change", () => commitTargetedHotspotEdit());
 
   function stepHotspotAngle(delta) {
     hotspotAngle = clampHotspotAngle(hotspotAngle + delta);
@@ -2466,7 +3389,6 @@ function createPanel({
     els.angle.value = String(hotspotAngle);
     els.angleOut.value = `${hotspotAngle}°`;
     applySelectedAppearance();
-    render();
   }
 
   els.angleMinus.addEventListener("click", () => stepHotspotAngle(-1));
@@ -2483,13 +3405,16 @@ function createPanel({
   els.initialSet.addEventListener("click", () => {
     const nodeId = currentNodeId();
     if (!nodeId || thumbnailCapture) return;
+    editorTabs.activate("scenes");
     const position = viewer.getPosition();
     sceneViewCapture = {
       nodeId,
       originalCamera: { yaw: position.yaw, pitch: position.pitch, zoom: viewer.getZoomLevel() },
     };
+    endSceneViewSectionWorkflow?.();
+    endSceneViewSectionWorkflow = accordion.beginRequiredOpen("scene-view");
     render();
-    note("اضبط اتجاه المشهد ثم اضغط Save أو Cancel.");
+    note("اضبط اتجاه المشهد ثم اضغط حفظ أو إلغاء.");
   });
 
   $("initial-save").addEventListener("click", () => {
@@ -2508,6 +3433,8 @@ function createPanel({
       zoom: +zoom.toFixed(2),
     });
     sceneViewCapture = null;
+    endSceneViewSectionWorkflow?.();
+    endSceneViewSectionWorkflow = null;
     persistInitialViews(model.nodes);
     render();
     note("حُفظ sceneView دون تغيير الصورة المصغرة.");
@@ -2517,6 +3444,8 @@ function createPanel({
     if (!sceneViewCapture) return;
     const capture = sceneViewCapture;
     sceneViewCapture = null;
+    endSceneViewSectionWorkflow?.();
+    endSceneViewSectionWorkflow = null;
     if (currentNodeId() === capture.nodeId) {
       viewer.rotate({ yaw: capture.originalCamera.yaw, pitch: capture.originalCamera.pitch });
       viewer.zoom(capture.originalCamera.zoom);
@@ -2539,31 +3468,60 @@ function createPanel({
     note("أُزيل العرض الابتدائي لهذا المشهد.");
   });
 
-  function updateThumbnailPreview() {
+  function updateThumbnailPreview({ resizeOnly = false } = {}) {
     if (!thumbnailCapture || thumbnailPreviewFrame) return;
     thumbnailPreviewFrame = setTimeout(async () => {
       thumbnailPreviewFrame = null;
       const capture = thumbnailCapture;
       const scene = capture && model.getNode(capture.nodeId);
       if (!scene || capture !== thumbnailCapture) return;
+      const canvas = els.thumbnailPreview;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.max(2, Math.round(rect.width * dpr));
+      const height = Math.max(1, Math.round(rect.height * dpr));
+      if (resizeOnly && canvas.width === width && canvas.height === height && canvas.dataset.pixelRatio === String(dpr)) return;
+      const renderToken = ++thumbnailPreviewRenderToken;
       const position = viewer.getPosition();
       try {
-        const previewUrl = await generateThumbnailJpeg(scene, {
+        const rendered = document.createElement("canvas");
+        await renderThumbnailProjection(scene, {
           yaw: position.yaw,
           pitch: position.pitch,
           zoom: viewer.getZoomLevel(),
-        });
-        if (capture !== thumbnailCapture) return;
-        const previewImage = new Image();
-        previewImage.onload = () => {
-          if (capture !== thumbnailCapture) return;
-          els.thumbnailPreview.getContext("2d")?.drawImage(previewImage, 0, 0, 320, 160);
-        };
-        previewImage.src = previewUrl;
+        }, rendered, width, height);
+        if (capture !== thumbnailCapture || renderToken !== thumbnailPreviewRenderToken) return;
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext("2d");
+        context.imageSmoothingEnabled = true;
+        context.imageSmoothingQuality = "high";
+        context.drawImage(rendered, 0, 0);
+        canvas.dataset.pixelRatio = String(dpr);
+        canvas.dataset.renderSize = `${width}×${height}`;
       } catch (error) {
         els.thumbnailStatus.textContent = `تعذّرت معاينة الصورة: ${error.message}`;
       }
     }, 120);
+  }
+
+  function startThumbnailPreviewLifecycle() {
+    thumbnailPreviewObserver?.disconnect();
+    thumbnailPreviewObserver = new ResizeObserver(() => updateThumbnailPreview({ resizeOnly: true }));
+    thumbnailPreviewObserver.observe(els.thumbnailPreview);
+    window.addEventListener("resize", updateThumbnailPreviewAfterResize);
+  }
+
+  const updateThumbnailPreviewAfterResize = () => updateThumbnailPreview({ resizeOnly: true });
+
+  function stopThumbnailPreviewLifecycle() {
+    thumbnailPreviewObserver?.disconnect();
+    thumbnailPreviewObserver = null;
+    window.removeEventListener("resize", updateThumbnailPreviewAfterResize);
+    clearTimeout(thumbnailPreviewFrame);
+    thumbnailPreviewFrame = null;
+    thumbnailPreviewRenderToken += 1;
   }
 
   const panoramaImageCache = new Map();
@@ -2581,32 +3539,36 @@ function createPanel({
     return panoramaImageCache.get(url);
   }
 
-  async function generateThumbnailJpeg(scene, view) {
+  async function renderThumbnailProjection(scene, view, output, outputWidth, outputHeight) {
     if (!panoramaPixelCache.has(scene.panorama)) {
       panoramaPixelCache.set(scene.panorama, (async () => {
         const image = await panoramaImage(scene.panorama);
         const canvas = document.createElement("canvas");
-        canvas.width = Math.min(2048, image.naturalWidth);
+        canvas.width = Math.min(4096, image.naturalWidth);
         canvas.height = Math.round(canvas.width / (image.naturalWidth / image.naturalHeight));
         const context = canvas.getContext("2d", { willReadFrequently: true });
+        context.imageSmoothingEnabled = true;
+        context.imageSmoothingQuality = "high";
         context.drawImage(image, 0, 0, canvas.width, canvas.height);
         return { width: canvas.width, height: canvas.height, pixels: context.getImageData(0, 0, canvas.width, canvas.height).data };
       })());
     }
     const source = await panoramaPixelCache.get(scene.panorama);
-    const output = document.createElement("canvas");
-    output.width = 320; output.height = 160;
+    output.width = outputWidth;
+    output.height = outputHeight;
     const outputContext = output.getContext("2d");
-    const frame = outputContext.createImageData(320, 160);
+    outputContext.imageSmoothingEnabled = true;
+    outputContext.imageSmoothingQuality = "high";
+    const frame = outputContext.createImageData(outputWidth, outputHeight);
     const horizontalFov = ((110 - Math.min(100, Math.max(0, view.zoom)) * 0.9) * Math.PI) / 180;
     const tanH = Math.tan(horizontalFov / 2);
-    const tanV = tanH / 2;
+    const tanV = tanH * outputHeight / outputWidth;
     const cosYaw = Math.cos(view.yaw), sinYaw = Math.sin(view.yaw);
     const cosPitch = Math.cos(view.pitch), sinPitch = Math.sin(view.pitch);
-    for (let y = 0; y < 160; y += 1) {
-      for (let x = 0; x < 320; x += 1) {
-        let rx = (2 * (x + 0.5) / 320 - 1) * tanH;
-        let ry = (1 - 2 * (y + 0.5) / 160) * tanV;
+    for (let y = 0; y < outputHeight; y += 1) {
+      for (let x = 0; x < outputWidth; x += 1) {
+        let rx = (2 * (x + 0.5) / outputWidth - 1) * tanH;
+        let ry = (1 - 2 * (y + 0.5) / outputHeight) * tanV;
         let rz = 1;
         const length = Math.hypot(rx, ry, rz); rx /= length; ry /= length; rz /= length;
         const pitchedY = ry * cosPitch + rz * sinPitch;
@@ -2618,7 +3580,7 @@ function createPanel({
         const sourceX = ((sampleYaw / (2 * Math.PI) + 0.5 + 1) % 1) * source.width;
         const sourceY = Math.min(source.height - 1, Math.max(0, (0.5 - samplePitch / Math.PI) * source.height));
         const sourceIndex = (Math.floor(sourceY) * source.width + Math.floor(sourceX)) * 4;
-        const targetIndex = (y * 320 + x) * 4;
+        const targetIndex = (y * outputWidth + x) * 4;
         frame.data[targetIndex] = source.pixels[sourceIndex];
         frame.data[targetIndex + 1] = source.pixels[sourceIndex + 1];
         frame.data[targetIndex + 2] = source.pixels[sourceIndex + 2];
@@ -2626,6 +3588,12 @@ function createPanel({
       }
     }
     outputContext.putImageData(frame, 0, 0);
+    return output;
+  }
+
+  async function generateThumbnailJpeg(scene, view) {
+    const output = document.createElement("canvas");
+    await renderThumbnailProjection(scene, view, output, 320, 160);
     return output.toDataURL("image/jpeg", 0.86);
   }
 
@@ -2671,13 +3639,17 @@ function createPanel({
   els.thumbnailSet.addEventListener("click", () => {
     const nodeId = currentNodeId();
     if (!nodeId || sceneViewCapture || !localPublishingAvailable) return;
+    editorTabs.activate("scenes");
     const position = viewer.getPosition();
     thumbnailCapture = {
       nodeId,
       originalCamera: { yaw: position.yaw, pitch: position.pitch, zoom: viewer.getZoomLevel() },
     };
+    endThumbnailSectionWorkflow?.();
+    endThumbnailSectionWorkflow = accordion.beginRequiredOpen("thumbnail");
     els.thumbnailStatus.textContent = "دوّر المشهد واضبط التقريب ثم احفظ.";
     render();
+    startThumbnailPreviewLifecycle();
     updateThumbnailPreview();
   });
 
@@ -2696,7 +3668,10 @@ function createPanel({
       const thumbnail = await generateThumbnailFile(scene, view);
       scene.thumbnailView = view;
       scene.thumbnail = thumbnail;
+      stopThumbnailPreviewLifecycle();
       thumbnailCapture = null;
+      endThumbnailSectionWorkflow?.();
+      endThumbnailSectionWorkflow = null;
       refreshSceneThumbnail(scene.id);
       render();
       note("تم تحديث صورة هذا المشهد فقط دون تغيير sceneView أو targetView.");
@@ -2710,7 +3685,10 @@ function createPanel({
   $("thumbnail-cancel").addEventListener("click", () => {
     if (!thumbnailCapture) return;
     const capture = thumbnailCapture;
+    stopThumbnailPreviewLifecycle();
     thumbnailCapture = null;
+    endThumbnailSectionWorkflow?.();
+    endThumbnailSectionWorkflow = null;
     if (currentNodeId() === capture.nodeId) {
       viewer.rotate({ yaw: capture.originalCamera.yaw, pitch: capture.originalCamera.pitch });
       viewer.zoom(capture.originalCamera.zoom);
@@ -2722,7 +3700,7 @@ function createPanel({
   function saveFilmstripSettings(message) {
     persistFilmstripSettings(model.nodes, { filmstrip: model.getFilmstripSettings() });
     sceneFilmstrip.update({ immediate: true });
-    els.out.textContent = model.serializeNode(currentNodeId());
+    scheduleTechnicalOutput();
     render();
     if (message) note(message);
   }
@@ -2752,32 +3730,42 @@ function createPanel({
       if (!response.ok) throw new Error(result.error);
       result.tiles.forEach((state) => tileStates.set(state.sceneId, state));
     } catch (error) { note(`فشل فحص البلاطات: ${error.message}`); }
-    render();
+    renderTileSummary();
   }
 
   async function generateOne(scene) {
-    processingTiles.add(scene.id); render();
+    const endTilesWorkflow = accordion.beginRequiredOpen("tiles");
+    processingTiles.add(scene.id); renderTileSummary();
     try {
       const response = await fetch("/__beit-nhar-8/tiles/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sceneId: scene.id, panorama: scene.panorama }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
       scene.tiles = { required: false, version: result.manifest.version, manifest: `/images/beit-nhar-8/tiles/${scene.id}/manifest.json`, sourceHash: result.manifest.sourceHash };
       tileStates.set(scene.id, { status: "ready", sceneId: scene.id, manifest: result.manifest });
-      note("Tiles ready");
-    } catch (error) { tileStates.set(scene.id, { status: "failed", sceneId: scene.id, error: error.message }); note(`Processing failed: ${error.message}`); }
-    finally { processingTiles.delete(scene.id); render(); }
+      scheduleDraftState();
+      scheduleTourAnalysis();
+      note("Tiles جاهزة");
+    } catch (error) { tileStates.set(scene.id, { status: "failed", sceneId: scene.id, error: error.message }); note(`فشلت معالجة Tiles: ${error.message}`); }
+    finally { processingTiles.delete(scene.id); endTilesWorkflow(); renderTileSummary(); }
   }
-  els.tileGenerate.addEventListener("click", () => generateOne(model.getNode(currentNodeId())));
+  els.tileGenerate.addEventListener("click", () => {
+    const state = tileStates.get(currentNodeId());
+    if (["original-invalid", "original-missing"].includes(state?.status)) refreshTileStates();
+    else generateOne(model.getNode(currentNodeId()));
+  });
+  els.tileRefresh.addEventListener("click", refreshTileStates);
   els.tileDelete.addEventListener("click", async () => {
     const scene = model.getNode(currentNodeId());
-    if (!scene || !confirm(`Delete generated tiles for ${scene.name}? The original panorama will remain.`)) return;
+    if (!scene || !confirm(`هل تريد حذف Tiles المنشأة للمشهد «${scene.name}»؟ ستبقى صورة البانوراما الأصلية محفوظة.`)) return;
     const response = await fetch("/__beit-nhar-8/tiles/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sceneId: scene.id }) });
     const result = await response.json();
     if (!response.ok) return note(`فشل الحذف: ${result.error}`);
-    delete scene.tiles; tileStates.set(scene.id, { status: "missing", sceneId: scene.id }); render(); note("حُذفت البلاطات وبقيت الصورة الأصلية.");
+    delete scene.tiles; tileStates.set(scene.id, { status: "missing", sceneId: scene.id }); renderTileSummary(); scheduleDraftState(); scheduleTourAnalysis(); note("حُذفت البلاطات وبقيت الصورة الأصلية.");
   });
   els.tileGenerateAll.addEventListener("click", async () => {
-    if (bulkTiles) return; bulkTiles = true; render();
+    if (bulkTiles) return;
+    const endTilesWorkflow = accordion.beginRequiredOpen("tiles");
+    bulkTiles = true; renderTileSummary();
     try {
       const response = await fetch("/__beit-nhar-8/tiles/generate-all", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scenes: model.nodes.map(({ id, panorama }) => ({ id, panorama })) }) });
       const result = await response.json(); if (!response.ok) throw new Error(result.error);
@@ -2786,9 +3774,11 @@ function createPanel({
         if (item.ok && item.manifest) { scene.tiles = { required: false, version: item.manifest.version, manifest: `/images/beit-nhar-8/tiles/${scene.id}/manifest.json`, sourceHash: item.manifest.sourceHash }; tileStates.set(scene.id, { status: "ready", sceneId: scene.id, manifest: item.manifest }); }
         else if (!item.ok) tileStates.set(item.sceneId, { status: "failed", sceneId: item.sceneId, error: item.error });
       }
+      scheduleDraftState();
+      scheduleTourAnalysis();
       note("اكتملت معالجة البلاطات لكل المشاهد المؤهلة.");
     } catch (error) { note(`فشلت المعالجة الجماعية: ${error.message}`); }
-    finally { bulkTiles = false; render(); }
+    finally { bulkTiles = false; endTilesWorkflow(); renderTileSummary(); }
   });
   queueMicrotask(refreshTileStates);
 
@@ -2871,6 +3861,7 @@ function createPanel({
   let managedImages = [];
   let managedThumbnailUrls = [];
   const selectedImages = new Set();
+  let imageLibraryListView = false;
 
   function setImageStatus(message, state = "") {
     els.imageStatus.textContent = message;
@@ -2881,43 +3872,89 @@ function createPanel({
     return new Set(model.nodes.flatMap((node) => [node.panorama, node.thumbnail]));
   }
 
+  const formatFileSize = (bytes) => Number.isFinite(bytes)
+    ? bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`
+    : "غير متاح";
+
+  function imageLibraryRecords() {
+    const byUrl = new Map(managedImages.map((image) => [image.url, image]));
+    const usedUrls = new Set(model.nodes.map((scene) => scene.panorama));
+    const records = managedImages.map((image) => {
+      const scenes = model.nodes.filter((scene) => scene.panorama === image.url);
+      const broken = !image.valid || !image.hasThumbnail || scenes.some((scene) =>
+        !managedThumbnailUrls.includes(scene.thumbnail) && image.thumbnail !== scene.thumbnail);
+      return {
+        key: image.url, image, scenes, name: image.name, statuses: [usedUrls.has(image.url) ? "used" : "unused", ...(broken ? ["broken"] : [])],
+        search: `${image.name} ${image.url} ${scenes.map(({ name, id }) => `${name} ${id}`).join(" ")}`.toLocaleLowerCase("ar"),
+        size: image.size || 0, modifiedAt: image.modifiedAt || "", broken,
+      };
+    });
+    for (const scene of model.nodes) {
+      if (byUrl.has(scene.panorama)) continue;
+      records.push({
+        key: `missing:${scene.id}`, image: null, scenes: [scene], name: scene.name, statuses: ["used", "missing"],
+        search: `${scene.name} ${scene.id} ${scene.panorama}`.toLocaleLowerCase("ar"), size: 0, modifiedAt: "", broken: true,
+      });
+    }
+    return records;
+  }
+
+  function updateImageSummary(records = imageLibraryRecords()) {
+    const count = (status) => records.filter((record) => record.statuses.includes(status)).length;
+    els.imageTotalCount.textContent = String(records.length);
+    els.imageUsedCount.textContent = String(count("used"));
+    els.imageUnusedCount.textContent = String(count("unused"));
+    els.imageBrokenCount.textContent = String(count("broken"));
+    els.imageMissingCount.textContent = String(count("missing"));
+    els.imageSelectionSummary.textContent = selectedImages.size
+      ? `تم تحديد ${selectedImages.size} صور.`
+      : "لا توجد صور محددة.";
+    accordion.setSummary("images", `${records.length} صور · ${count("broken") + count("missing")} مشكلات`);
+  }
+
   function renderImageManager() {
     const local = localPublishingAvailable;
     for (const control of [els.imageUpload, els.imageRefresh, els.imageAddScenes]) control.disabled = !local;
+    els.imageUploadCompact.disabled = !local;
+    els.imageRefreshCompact.disabled = !local;
     els.imageHelp.textContent = local
       ? "المجلد المحلي: public/images/beit-nhar-8/panoramas — الإضافة تحفظ المسودة فقط حتى تضغط نشر التغييرات."
       : "إدارة ملفات الصور معطّلة في الموقع المنشور. افتح المحرر عبر npm run dev محليًا.";
-
-    const byUrl = new Map(managedImages.map((image) => [image.url, image]));
-    const usedRows = model.nodes.map((scene) => {
-      const image = byUrl.get(scene.panorama);
-      const broken = !image?.valid || (!managedThumbnailUrls.includes(scene.thumbnail) && (!image?.hasThumbnail || image.thumbnail !== scene.thumbnail));
-      return `<div class="ae-image-row${broken ? " is-broken" : ""}">
-        <img src="${escapeHtml(scene.thumbnail)}" alt="" width="72" height="36"
-          data-hotspot-drag-scene="${escapeHtml(scene.id)}" draggable="true">
-        <span><b>${escapeHtml(scene.name)}</b><small>${escapeHtml(scene.panorama)}</small></span>
-        <button type="button" data-image-remove-scene="${escapeHtml(scene.id)}"${model.nodes.length <= 1 ? " disabled" : ""}>إزالة المشهد</button>
-      </div>`;
+    const records = imageLibraryRecords();
+    updateImageSummary(records);
+    if (activeWorkspace !== "images") return;
+    countRenderDomain("imageLibrary");
+    const query = els.imageSearch.value.trim().toLocaleLowerCase("ar");
+    const filter = els.imageFilter.value;
+    const statusRank = { missing: 0, broken: 1, unused: 2, used: 3 };
+    const visible = records.filter((record) => (!query || record.search.includes(query)) && (filter === "all" || record.statuses.includes(filter)));
+    visible.sort((a, b) => {
+      if (els.imageSort.value === "modified") return b.modifiedAt.localeCompare(a.modifiedAt);
+      if (els.imageSort.value === "size") return b.size - a.size;
+      if (els.imageSort.value === "status") return Math.min(...a.statuses.map((s) => statusRank[s])) - Math.min(...b.statuses.map((s) => statusRank[s]));
+      return a.name.localeCompare(b.name, "ar");
     });
-    els.imagesUsed.innerHTML = usedRows.join("") || '<p class="ae-hint">لا توجد مشاهد.</p>';
-
-    const referenced = referencedImageUrls();
-    const unused = managedImages.filter((image) => !referenced.has(image.url));
-    els.imagesUnused.innerHTML = unused.map((image) => `<label class="ae-image-row${image.valid ? "" : " is-broken"}">
-      <input type="checkbox" data-image-select="${escapeHtml(image.url)}"${selectedImages.has(image.url) ? " checked" : ""}${image.valid ? "" : " disabled"}>
-      ${image.thumbnail ? `<img src="${escapeHtml(image.thumbnail)}" alt="" width="72" height="36">` : ""}
-      <span><input type="text" data-image-name="${escapeHtml(image.url)}" value="${escapeHtml(pathName(image.name))}" maxlength="120" aria-label="اسم المشهد"><small>${escapeHtml(image.name)} · ${image.width || "?"}×${image.height || "?"}${image.equirectangular === false ? " · ليست 2:1" : ""}</small></span>
-      <button type="button" data-image-process="${escapeHtml(image.url)}">إعادة المعالجة</button>
-      <button type="button" data-image-delete="${escapeHtml(image.url)}">حذف</button>
-    </label>`).join("") || '<p class="ae-hint">لا توجد صور غير مستخدمة.</p>';
-
-    const broken = [
-      ...managedImages.filter((image) => !image.valid || !image.hasThumbnail),
-      ...model.nodes.filter((scene) => !byUrl.has(scene.panorama)).map((scene) => ({
-        url: scene.panorama, name: scene.name, error: "ملف الصورة مفقود", sceneId: scene.id,
-      })),
-    ];
-    els.imagesBroken.innerHTML = broken.map((image) => `<div class="ae-image-row is-broken"><span><b>${escapeHtml(image.name)}</b><small>${escapeHtml(image.error || (!image.hasThumbnail ? "الصورة المصغرة مفقودة" : "ملف غير صالح"))}</small></span>${image.valid ? `<button type="button" data-image-process="${escapeHtml(image.url)}">إعادة المعالجة</button>` : ""}</div>`).join("") || '<p class="ae-hint">لا توجد صور مفقودة أو تالفة.</p>';
+    const statusLabels = { used: "مستخدمة", unused: "غير مستخدمة", broken: "تالفة", missing: "مفقودة" };
+    els.imageLibraryResults.classList.toggle("is-list", imageLibraryListView);
+    els.imageViewToggle.textContent = imageLibraryListView ? "عرض شبكة" : "عرض قائمة";
+    els.imageViewToggle.setAttribute("aria-pressed", String(imageLibraryListView));
+    els.imageLibraryEmpty.hidden = visible.length > 0;
+    els.imageLibraryResults.innerHTML = visible.map((record) => {
+      const { image, scenes } = record;
+      const primaryScene = scenes[0];
+      const canDrag = !!primaryScene && !!image?.valid && !!image?.hasThumbnail;
+      const thumbnail = primaryScene?.thumbnail || image?.thumbnail;
+      const metadata = image
+        ? `${image.width || "?"}×${image.height || "?"} · ${formatFileSize(image.size)}${image.modifiedAt ? ` · ${new Date(image.modifiedAt).toLocaleDateString("ar")}` : ""}`
+        : `ملف الصورة مفقود · ${primaryScene?.panorama || ""}`;
+      return `<article class="ae-library-item${record.broken ? " is-broken" : ""}" role="listitem" data-library-status="${record.statuses.join(" ")}">
+        <div class="ae-library-preview">${thumbnail ? `<img src="${escapeHtml(thumbnail)}" alt="" loading="lazy" decoding="async"${canDrag ? ` data-hotspot-drag-scene="${escapeHtml(primaryScene.id)}" draggable="true"` : " draggable=\"false\""}>` : '<span aria-hidden="true">لا توجد معاينة</span>'}</div>
+        <div class="ae-library-content"><div class="ae-library-badges">${record.statuses.map((status) => `<span data-state="${status}">${statusLabels[status]}</span>`).join("")}</div>
+        <b title="${escapeHtml(record.name)}">${escapeHtml(primaryScene?.name || record.name)}</b><small title="${escapeHtml(record.search)}">${escapeHtml(primaryScene ? `${primaryScene.id} · ${record.name}` : record.name)}</small><small>${escapeHtml(metadata)}</small>
+        ${record.statuses.includes("unused") && image ? `<label class="ae-library-select"><input type="checkbox" data-image-select="${escapeHtml(image.url)}"${selectedImages.has(image.url) ? " checked" : ""}${image.valid && image.hasThumbnail ? "" : " disabled"}><span>تحديد لإضافتها كمشهد</span></label><input type="text" data-image-name="${escapeHtml(image.url)}" value="${escapeHtml(pathName(image.name))}" maxlength="120" aria-label="اسم المشهد الجديد">` : ""}
+        <div class="ae-library-actions">${image?.valid ? `<button type="button" data-image-process="${escapeHtml(image.url)}">إعادة معالجة الصورة المصغرة</button>` : ""}${record.statuses.includes("unused") && image ? `<button type="button" data-image-delete="${escapeHtml(image.url)}">حذف الملف</button>` : ""}${primaryScene ? `<button type="button" data-image-remove-scene="${escapeHtml(primaryScene.id)}"${model.nodes.length <= 1 ? " disabled" : ""}>إزالة المشهد</button>` : ""}</div></div>
+      </article>`;
+    }).join("");
   }
 
   function pathName(filename) {
@@ -2940,7 +3977,7 @@ function createPanel({
       managedThumbnailUrls = Array.isArray(result.thumbnailUrls) ? result.thumbnailUrls : [];
       for (const url of [...selectedImages]) if (!managedImages.some((image) => image.url === url)) selectedImages.delete(url);
       renderImageManager();
-      renderTourAnalysis();
+      scheduleTourAnalysis();
       setImageStatus(message, "success");
     } catch (error) {
       setImageStatus(`تعذّر فحص الصور: ${error.message}`, "error");
@@ -2956,6 +3993,18 @@ function createPanel({
     return id;
   }
 
+  els.imageSearch.addEventListener("input", renderImageManager);
+  els.imageFilter.addEventListener("change", renderImageManager);
+  els.imageSort.addEventListener("change", renderImageManager);
+  els.imageViewToggle.addEventListener("click", () => {
+    imageLibraryListView = !imageLibraryListView;
+    renderImageManager();
+  });
+  els.imageUploadCompact.addEventListener("click", (event) => {
+    openWorkspace("images", event.currentTarget);
+    els.imageFileInput.click();
+  });
+  els.imageRefreshCompact.addEventListener("click", () => refreshManagedImages());
   els.imageUpload.addEventListener("click", () => els.imageFileInput.click());
   els.imageRefresh.addEventListener("click", () => refreshManagedImages());
   els.imageFileInput.addEventListener("change", async () => {
@@ -2985,6 +4034,7 @@ function createPanel({
     const url = event.target.dataset.imageSelect;
     if (!url) return;
     if (event.target.checked) selectedImages.add(url); else selectedImages.delete(url);
+    updateImageSummary();
   });
 
   els.imageAddScenes.addEventListener("click", () => {
@@ -3010,6 +4060,7 @@ function createPanel({
     persistFilmstripSettings(model.nodes, { filmstrip: model.getFilmstripSettings() });
     sceneFilmstrip.update({ immediate: true });
     render();
+    renderImageManager();
     setImageStatus(`أُضيف ${additions.length} مشهد إلى المسودة. لم يُنشر بعد.`, "success");
   });
 
@@ -3038,6 +4089,7 @@ function createPanel({
         persistFilmstripSettings(model.nodes, { filmstrip: model.getFilmstripSettings() });
         sceneFilmstrip.update({ immediate: true });
         render();
+        renderImageManager();
         setImageStatus("أُزيل المشهد من المسودة فقط؛ ملفات الصور لم تُحذف.", "success");
       }
     } catch (error) {
@@ -3305,10 +4357,6 @@ function createPanel({
     );
   });
 
-  panel.querySelector(".ae-min").addEventListener("click", () => {
-    panel.classList.toggle("is-min");
-  });
-
   els.link.addEventListener("change", () => {
     deletePending = null;
     pendingHotspotSelection = null;
@@ -3323,6 +4371,55 @@ function createPanel({
     pendingHotspotSelection = null;
     selectedIndex = Number(button.dataset.hotspotIndex);
     render();
+  });
+
+  els.emptyAdd.addEventListener("click", () => $("add-hotspot").click());
+  els.emptyScenes.addEventListener("click", () => {
+    editorTabs.activate("edit");
+    accordion.setOpen("destination", true);
+    requestAnimationFrame(() => els.sceneSearch.focus());
+  });
+  els.emptyNearest.addEventListener("click", () => {
+    const links = model.listLinks(currentNodeId());
+    if (!links.length) return;
+    const camera = viewer.getPosition();
+    const radians = (value) => {
+      const numeric = Number.parseFloat(value);
+      return typeof value === "string" && value.includes("deg") ? numeric * Math.PI / 180 : numeric;
+    };
+    let nearest = -1;
+    let nearestDistance = Infinity;
+    links.forEach((link, index) => {
+      const yaw = radians(link.position?.yaw);
+      const pitch = radians(link.position?.pitch);
+      if (![yaw, pitch].every(Number.isFinite)) return;
+      const yawDistance = Math.atan2(Math.sin(yaw - camera.yaw), Math.cos(yaw - camera.yaw));
+      const distance = yawDistance ** 2 + (pitch - camera.pitch) ** 2;
+      if (distance < nearestDistance) {
+        nearest = index;
+        nearestDistance = distance;
+      }
+    });
+    if (nearest < 0) {
+      note("لا توجد نقطة صالحة يمكن تحديدها.");
+      return;
+    }
+    selectedIndex = nearest;
+    render();
+    note("تم تحديد أقرب نقطة إلى مركز العرض.");
+  });
+  els.summarySource.addEventListener("click", () => {
+    const source = model.getNode(currentNodeId());
+    if (source) note(`أنت في المشهد المصدر: ${source.name}.`);
+  });
+  els.summaryTarget.addEventListener("click", () => {
+    const link = model.listLinks(currentNodeId())[selectedIndex];
+    if (link && model.getNode(link.nodeId)) nav.go(link.nodeId, link);
+  });
+  els.sceneSearch.addEventListener("input", filterDestinationScenes);
+  els.sceneViewToggle.addEventListener("click", () => {
+    sceneBrowserListView = !sceneBrowserListView;
+    filterDestinationScenes();
   });
 
   $("add-hotspot").addEventListener("click", () => {
@@ -3390,20 +4487,19 @@ function createPanel({
   els.duplicateHotspot.addEventListener("click", duplicateSelectedHotspot);
   els.deleteHotspot.addEventListener("click", deleteSelectedHotspot);
 
-  els.scenes.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-scene-id]");
-    if (!button) return;
-
+  function changeSelectedDestination(targetNodeId) {
     const sourceNodeId = currentNodeId();
-    const targetNodeId = button.dataset.sceneId;
     if (!sourceNodeId) return;
-    if (
-      targetNodeId === sourceNodeId &&
-      !confirm("هذه الوجهة هي المشهد الحالي نفسه. هل تريد إنشاء الرابط الذاتي؟")
-    ) {
+    const targetNode = model.getNode(targetNodeId);
+    if (targetNodeId === sourceNodeId) {
+      note("لا يمكن اختيار المشهد المصدر وجهةً لنفسه.");
       return;
     }
-
+    const imageError = sceneImageError(targetNode);
+    if (imageError) {
+      note(imageError);
+      return;
+    }
     const link = model.listLinks(sourceNodeId)[selectedIndex];
     const previousTargetId = link?.nodeId;
     const updated = model.setLinkTarget(sourceNodeId, selectedIndex, targetNodeId);
@@ -3421,6 +4517,15 @@ function createPanel({
     persistHotspots(model.nodes);
     render();
     note(`تم تغيير الوجهة إلى ${model.getNode(targetNodeId).name}.`);
+  }
+
+  els.scenes.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-scene-id]");
+    if (!button || button.getAttribute("aria-disabled") === "true") return;
+    changeSelectedDestination(button.dataset.sceneId);
+  });
+  els.destinationSelect.addEventListener("change", () => {
+    if (els.destinationSelect.value) changeSelectedDestination(els.destinationSelect.value);
   });
 
   els.centerBtn.addEventListener("click", () => {
@@ -3438,7 +4543,10 @@ function createPanel({
     const sourceNodeId = currentNodeId();
     const link = model.listLinks(sourceNodeId)[selectedIndex];
     if (!link) return;
+    editorTabs.activate("edit");
     capturing = { sourceNodeId, linkIndex: selectedIndex, targetNodeId: link.nodeId };
+    endDestinationSectionWorkflow?.();
+    endDestinationSectionWorkflow = accordion.beginRequiredOpen("destination");
     nav.go(link.nodeId, link);
     note("وجّه الكاميرا ثم اضغط «احفظ اتجاه الوصول».");
   });
@@ -3470,6 +4578,8 @@ function createPanel({
     persistHotspots(model.nodes);
     const src = capturing.sourceNodeId;
     capturing = null;
+    endDestinationSectionWorkflow?.();
+    endDestinationSectionWorkflow = null;
     nav.go(src); // ارجع للمشهد المصدر لرؤية النتيجة
     render();
     copy(model.serializeNode(src), "حُفظ اتجاه الوصول ونُسخت القيم.");
@@ -3478,6 +4588,8 @@ function createPanel({
   $("dest-cancel").addEventListener("click", () => {
     const src = capturing?.sourceNodeId;
     capturing = null;
+    endDestinationSectionWorkflow?.();
+    endDestinationSectionWorkflow = null;
     if (src) nav.go(src);
     render();
   });
@@ -3498,7 +4610,7 @@ function createPanel({
         x: e.clientX - r.left,
         y: e.clientY - r.top,
       });
-      els.cursor.textContent = `yaw ${norm360(toDeg(pos.yaw))}°  ·  pitch ${toDeg(pos.pitch)}°`;
+      els.cursor.textContent = `الانحراف ${norm360(toDeg(pos.yaw))}° · الميل ${toDeg(pos.pitch)}°`;
     } catch {
       els.cursor.textContent = "—";
     }
@@ -3506,7 +4618,7 @@ function createPanel({
 
   const updateCenter = () => {
     const p = viewer.getPosition();
-    els.center.textContent = `yaw ${norm360(toDeg(p.yaw))}°  ·  pitch ${toDeg(p.pitch)}°`;
+    els.center.textContent = `الانحراف ${norm360(toDeg(p.yaw))}° · الميل ${toDeg(p.pitch)}°`;
   };
   let enforcingPitch = false;
   viewer.addEventListener("position-updated", () => {

@@ -36276,7 +36276,7 @@ tour.addEventListener("node-changed", () => {
   }
 });
 if (new URLSearchParams(location.search).get("edit") === "1") {
-  import("./chunks/arrow-editor-HLUTNSUF.js").then(({ initArrowEditor }) => {
+  import("./chunks/arrow-editor-DMIR3BTQ.js").then(({ initArrowEditor }) => {
     initArrowEditor({
       viewer,
       tour,
