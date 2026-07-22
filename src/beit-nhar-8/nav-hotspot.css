@@ -1,0 +1,125 @@
+/* ---------------------------------------------------------------------------
+ * نقطة الانتقال الدائرية — تحلّ محل سهم VirtualTour الافتراضي شكليًا فقط.
+ *
+ * لا شيء هنا يغيّر السلوك: الموضع ما زال يأتي من link.position عبر
+ * renderMode "2d"، والانتقال ما زال يمرّ بـ setCurrentNode كما هو.
+ * نستبدل فقط العنصر المرسوم عبر arrowStyle.element في viewer.js.
+ *
+ * البنية: العنصر الخارجي هو مساحة اللمس (56×56 بكسل، أكبر من الحد الموصى به
+ * 44 بكسل)، والدائرة المرئية أصغر بكثير وتُرسم بـ ::before، ونبضة خفيفة بـ ::after.
+ * ------------------------------------------------------------------------- */
+
+/* المكوّن يضع ظلًا قويًا مزاحًا على حاوية كل الأسهم؛ نلغيه ونضع ظلًا ألطف
+   على الدائرة نفسها حتى تبقى نظيفة الحواف. */
+.psv-virtual-tour-arrows {
+  filter: none;
+}
+
+/* إصلاح ضروري لصفحة RTL — يسبق هذا التغيير ويؤثر على السهم الافتراضي أيضًا.
+ *
+ * CSS2DRenderer في three.js يضبط position:absolute و transform فقط، ولا يضبط
+ * left/top إطلاقًا. في مستند dir="rtl" يبدأ الموضع الساكن للعنصر من الحافة
+ * اليمنى للحاوية، فينزاح كل رابط أفقيًا بمقدار (عرض الحاوية − عرض العنصر).
+ * قِسناه هنا: 769.83 بكسل انزياح، تنخفض إلى 0.28 بكسل بعد تثبيت نقطة الأصل.
+ * تثبيت left/top يجعل الـ transform وحده هو المتحكم في الموضع. */
+.psv-virtual-tour-arrows .psv-virtual-tour-link {
+  left: 0;
+  top: 0;
+}
+
+.bn8-hotspot {
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 50%;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.bn8-hotspot::before,
+.bn8-hotspot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto; /* توسيط دقيق داخل مساحة اللمس دون استخدام transform */
+  box-sizing: border-box;
+  border-radius: 50%;
+}
+
+/* الدائرة المرئية — أبيض معتم مع حلقة داكنة، لتبقى واضحة على الأرضيات
+   الفاتحة والداكنة على حد سواء. */
+.bn8-hotspot::before {
+  width: 26px;
+  height: 26px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 2px solid rgba(16, 44, 52, 0.9);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(255, 255, 255, 0.35);
+  transition:
+    transform 0.18s ease,
+    background-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+/* النبضة — حلقة تتمدد وتتلاشى، بلا أي اتجاه. */
+.bn8-hotspot::after {
+  width: 26px;
+  height: 26px;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+  animation: bn8-pulse 2.4s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+}
+
+@keyframes bn8-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  70% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+.bn8-hotspot:hover::before,
+.bn8-hotspot:focus-visible::before {
+  transform: scale(1.16);
+  background: #fff;
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.5),
+    0 0 0 4px rgba(255, 255, 255, 0.25);
+}
+
+.bn8-hotspot:active::before {
+  transform: scale(0.96);
+}
+
+.bn8-hotspot:focus-visible {
+  outline: none;
+}
+
+/* على الشاشات اللمسية نكبّر الدائرة المرئية قليلًا فقط — مساحة اللمس كما هي. */
+@media (pointer: coarse) {
+  .bn8-hotspot::before,
+  .bn8-hotspot::after {
+    width: 30px;
+    height: 30px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bn8-hotspot::after {
+    animation: none;
+    opacity: 0;
+  }
+  .bn8-hotspot::before {
+    transition: none;
+  }
+}

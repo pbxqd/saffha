@@ -1,0 +1,938 @@
+/* ---------------------------------------------------------------------------
+ * أنماط محرر الأسهم — تُحمّل فقط في وضع التحرير (?edit=1).
+ * تُجمَّع كنقطة دخول مستقلة إلى public/beit-nhar-8/arrow-editor.css
+ * ويُحقن رابطها من arrow-editor.js عند الإقلاع، فلا يطلبها الزائر العادي.
+ * ------------------------------------------------------------------------- */
+
+#arrow-editor {
+  position: fixed;
+  inset-block-start: 12px;
+  inset-inline-start: 12px;
+  z-index: 90;
+  width: 310px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(20, 22, 26, 0.93);
+  color: #f2efe9;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  font: 13px/1.6 "Tajawal", system-ui, sans-serif;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.45);
+}
+
+#arrow-editor .ae-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 13px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+#arrow-editor .ae-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#arrow-editor [data-ae="preview"] {
+  background: #8fd0a6;
+  color: #13262a;
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#arrow-editor .ae-min {
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: inherit;
+  border-radius: 7px;
+  width: 26px;
+  height: 26px;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+}
+
+#arrow-editor.is-min .ae-body {
+  display: none;
+}
+
+#arrow-editor .ae-body {
+  padding: 11px 13px 13px;
+  overflow-y: auto;
+}
+
+#arrow-editor .ae-hint {
+  margin: 0 0 9px;
+  color: #b9b3a8;
+  font-size: 12px;
+}
+
+#arrow-editor .ae-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+#arrow-editor .ae-row span {
+  color: #b9b3a8;
+  font-size: 12px;
+  flex: none;
+}
+
+#arrow-editor .ae-row b {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: 12.5px;
+  direction: ltr;
+}
+
+#arrow-editor select {
+  flex: 1;
+  min-width: 0;
+  background: #2a2e35;
+  color: inherit;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  padding: 5px 7px;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+#arrow-editor select:disabled {
+  opacity: 0.5;
+}
+
+#arrow-editor .ae-actions {
+  display: flex;
+  gap: 7px;
+  margin-top: 9px;
+  flex-wrap: wrap;
+}
+
+#arrow-editor .ae-actions button {
+  flex: 1;
+  min-width: 120px;
+  background: #2f6f7a;
+  color: #fff;
+  border: 0;
+  border-radius: 9px;
+  padding: 8px 9px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#arrow-editor .ae-actions button:hover {
+  background: #37838f;
+}
+
+#arrow-editor .ae-actions button:active {
+  transform: scale(0.98);
+}
+
+#arrow-editor .ae-actions button:disabled {
+  background: #3a4048;
+  color: #8b8b8b;
+  cursor: not-allowed;
+}
+
+#arrow-editor .ae-sep {
+  margin: 13px 0 4px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 12px;
+  font-weight: 700;
+  color: #cfc8bc;
+}
+
+#arrow-editor .ae-capture {
+  margin-top: 9px;
+  padding: 9px 10px;
+  border: 1px dashed rgba(143, 208, 166, 0.55);
+  border-radius: 9px;
+  background: rgba(143, 208, 166, 0.08);
+}
+
+#arrow-editor .ae-capture[hidden] {
+  display: none;
+}
+
+#arrow-editor .ae-capture p {
+  margin: 0;
+  font-size: 12px;
+  color: #cfe8d8;
+}
+
+#arrow-editor .ae-capture .ae-actions {
+  margin-top: 8px;
+}
+
+#arrow-editor pre {
+  margin: 10px 0 0;
+  padding: 9px 10px;
+  background: #15171b;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9px;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  direction: ltr;
+  text-align: left;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 190px;
+  overflow: auto;
+}
+
+#arrow-editor .ae-note {
+  margin: 8px 0 0;
+  min-height: 16px;
+  font-size: 12px;
+  color: #8fd0a6;
+}
+
+#ae-crosshair {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  z-index: 20;
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+#ae-crosshair::before,
+#ae-crosshair::after {
+  content: "";
+  position: absolute;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.8);
+}
+
+#ae-crosshair::before {
+  inset-block-start: 10px;
+  inset-inline-start: 0;
+  width: 22px;
+  height: 2px;
+}
+
+#ae-crosshair::after {
+  inset-block-start: 0;
+  inset-inline-start: 10px;
+  width: 2px;
+  height: 22px;
+}
+
+/* النقر على الرابط في التحرير تختطفه واجهة المحرر للاختيار؛ وفي المعاينة
+   يمرّ إلى PSV للتنقل الحقيقي. */
+
+body.ae-preview #arrow-editor,
+body.ae-preview #ae-crosshair {
+  display: none;
+}
+
+#ae-preview-exit {
+  position: fixed;
+  inset-block-start: 12px;
+  inset-inline-start: 12px;
+  z-index: 95;
+  padding: 9px 13px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 999px;
+  background: rgba(20, 22, 26, 0.82);
+  color: #fff;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(5px);
+  font: 600 12px/1.3 "Tajawal", system-ui, sans-serif;
+  cursor: pointer;
+}
+
+#ae-preview-exit[hidden] {
+  display: none;
+}
+
+#arrow-editor .ae-route {
+  margin-top: 7px;
+  padding: 7px 8px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+#arrow-editor .ae-scenes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 6px;
+}
+
+#arrow-editor .ae-scene {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  border-radius: 9px;
+  background: #252a31;
+  color: #f2efe9;
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+}
+
+#arrow-editor .ae-scene img {
+  display: block;
+  width: 100%;
+  height: 52px;
+  object-fit: cover;
+  background: #111;
+}
+
+#arrow-editor .ae-scene span {
+  display: block;
+  padding: 5px 6px 6px;
+}
+
+#arrow-editor .ae-scene b,
+#arrow-editor .ae-scene small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#arrow-editor .ae-scene b {
+  font-size: 11.5px;
+}
+
+#arrow-editor .ae-scene small {
+  color: #aaa59c;
+  font-size: 10px;
+  direction: rtl;
+}
+
+#arrow-editor .ae-scene.is-active {
+  border-color: #8fd0a6;
+  box-shadow: 0 0 0 2px rgba(143, 208, 166, 0.28);
+}
+
+#arrow-editor .ae-scene.is-self:not(.is-active) {
+  border-style: dashed;
+}
+
+#arrow-editor .ae-hotspot-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 7px;
+  max-height: 128px;
+  overflow-y: auto;
+}
+
+#arrow-editor .ae-hotspot-list > p {
+  margin: 0;
+  padding: 8px;
+  color: #b9b3a8;
+  text-align: center;
+  font-size: 12px;
+}
+
+#arrow-editor .ae-hotspot-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
+  background: #252a31;
+  color: #f2efe9;
+  font: inherit;
+  cursor: pointer;
+}
+
+#arrow-editor .ae-hotspot-item span {
+  min-width: 0;
+  overflow: hidden;
+  color: #b9b3a8;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#arrow-editor .ae-hotspot-item.is-active {
+  border-color: #8fd0a6;
+  background: rgba(143, 208, 166, 0.13);
+  box-shadow: inset 3px 0 0 #8fd0a6;
+}
+
+#arrow-editor .ae-hotspot-actions button:last-child {
+  background: #773b3b;
+}
+
+/* ===========================================================================
+ * مؤقت — مقارنة أنماط نقطة الانتقال (وضع التحرير فقط).
+ *
+ * هذه الأنماط تعيش في حزمة المحرر لا في حزمة الزائر، فلا يُنزّلها الزائر
+ * إطلاقًا. النمط الافتراضي في صفحة الزائر يبقى الدائرة الممتلئة كما هو.
+ *
+ * كل الأنماط تشترك في:
+ *   - نفس مساحة اللمس 56×56 (يضبطها المكوّن inline)
+ *   - نفس نقطة الارتساء: ::before/::after بـ inset:0 + margin:auto، أي أن
+ *     مركز الشكل يقع على نفس yaw/pitch في الأنماط الأربعة.
+ * لحذفها لاحقًا: احذف هذه الكتلة وقسم "styleVariants" من arrow-editor.js.
+ * ======================================================================== */
+
+/* 1) حلقة مجوّفة نابضة */
+.bn8-hotspot.bn8-v-ring::before,
+.bn8-preview-ring .psv-virtual-tour-link.bn8-hotspot::before {
+  width: var(--bn8-ring-width, 34px);
+  height: var(--bn8-ring-height, 16px);
+  background: transparent;
+  border: 3px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 0 0 2px rgba(16, 44, 52, 0.75),
+    inset 0 0 0 2px rgba(16, 44, 52, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.4);
+}
+.bn8-hotspot.bn8-v-ring::after,
+.bn8-preview-ring .psv-virtual-tour-link.bn8-hotspot::after {
+  width: var(--bn8-ring-width, 34px);
+  height: var(--bn8-ring-height, 16px);
+}
+
+/* مظهر أرضي اختياري: التحويل حول المركز، فلا يغيّر نقطة yaw/pitch. */
+.bn8-hotspot.bn8-v-ring.bn8-ground::before,
+.bn8-ring-ground.bn8-preview-ring .psv-virtual-tour-link.bn8-hotspot::before {
+  transform: perspective(70px) rotateX(32deg) rotateZ(-4deg);
+  box-shadow:
+    0 0 0 2px rgba(16, 44, 52, 0.72),
+    inset 0 0 0 1px rgba(16, 44, 52, 0.5),
+    1px 5px 7px rgba(0, 0, 0, 0.38);
+}
+.bn8-hotspot.bn8-v-ring.bn8-ground:hover::before,
+.bn8-hotspot.bn8-v-ring.bn8-ground:focus-visible::before,
+.bn8-ring-ground.bn8-preview-ring .psv-virtual-tour-link.bn8-hotspot:hover::before,
+.bn8-ring-ground.bn8-preview-ring .psv-virtual-tour-link.bn8-hotspot:focus-visible::before {
+  transform: perspective(70px) rotateX(32deg) rotateZ(-4deg) scale(1.1);
+}
+.bn8-hotspot.bn8-v-ring.bn8-ground::after,
+.bn8-ring-ground.bn8-preview-ring .psv-virtual-tour-link.bn8-hotspot::after {
+  width: calc(var(--bn8-ring-width, 34px) * 0.82);
+  height: calc(var(--bn8-ring-height, 16px) * 0.45);
+  border: 0;
+  background: rgba(0, 0, 0, 0.24);
+  filter: blur(4px);
+  transform: translateY(7px) rotateZ(-4deg);
+  animation: none;
+}
+
+/* 2) الدائرة الممتلئة الحالية — لا تحتاج تجاوزًا، تستعمل النمط الأساسي. */
+.bn8-hotspot.bn8-v-filled::before,
+.bn8-hotspot.bn8-v-filled::after,
+.bn8-preview-filled .psv-virtual-tour-link.bn8-hotspot::before,
+.bn8-preview-filled .psv-virtual-tour-link.bn8-hotspot::after {
+  width: var(--bn8-hotspot-size, 34px);
+  height: var(--bn8-hotspot-size, 34px);
+}
+
+body.ae-on:not(.ae-preview) .psv-virtual-tour-link.is-editor-selected {
+  box-shadow: inset 0 0 0 2px #8fd0a6, 0 0 0 2px rgba(0, 0, 0, 0.45);
+}
+
+body.ae-preview .psv-virtual-tour-link.is-editor-selected {
+  box-shadow: none;
+}
+
+/* 3) دبوس موقع — قطرة مائلة 45°، صندوقها يبقى موسّطًا على النقطة. */
+.bn8-hotspot.bn8-v-pin::before,
+.bn8-preview-pin .psv-virtual-tour-link.bn8-hotspot::before {
+  width: 26px;
+  height: 26px;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(16, 44, 52, 0.9) 0 4px,
+    rgba(255, 255, 255, 0.94) 5px
+  );
+  border: 2px solid rgba(16, 44, 52, 0.9);
+}
+.bn8-hotspot.bn8-v-pin:hover::before,
+.bn8-hotspot.bn8-v-pin:focus-visible::before,
+.bn8-preview-pin .psv-virtual-tour-link.bn8-hotspot:hover::before,
+.bn8-preview-pin .psv-virtual-tour-link.bn8-hotspot:focus-visible::before {
+  transform: rotate(-45deg) scale(1.16);
+}
+.bn8-hotspot.bn8-v-pin:active::before,
+.bn8-preview-pin .psv-virtual-tour-link.bn8-hotspot:active::before {
+  transform: rotate(-45deg) scale(0.96);
+}
+/* ظل أرضي خفيف بدل النبضة */
+.bn8-hotspot.bn8-v-pin::after,
+.bn8-preview-pin .psv-virtual-tour-link.bn8-hotspot::after {
+  width: 14px;
+  height: 5px;
+  margin: auto auto 9px auto;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.38);
+  animation: none;
+}
+
+/* 4) بوابة / مدخل — قوس مفتوح. */
+.bn8-hotspot.bn8-v-door::before,
+.bn8-preview-door .psv-virtual-tour-link.bn8-hotspot::before {
+  width: 24px;
+  height: 32px;
+  border-radius: 12px 12px 3px 3px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 2px solid rgba(16, 44, 52, 0.9);
+}
+.bn8-hotspot.bn8-v-door::after,
+.bn8-preview-door .psv-virtual-tour-link.bn8-hotspot::after {
+  width: 12px;
+  height: 18px;
+  margin: auto auto 14px auto;
+  border: 0;
+  border-radius: 6px 6px 1px 1px;
+  background: rgba(16, 44, 52, 0.86);
+  animation: none;
+}
+
+/* اتجاه مستقل لكل نقطة متوافقة. التحويل يدور حول المركز الافتراضي للعنصر،
+   لذلك لا يغيّر نقطة yaw/pitch أو صندوق اللمس. */
+.bn8-hotspot.bn8-oriented.bn8-v-pin::before {
+  transform: rotate(-45deg) perspective(90px) rotateX(var(--bn8-hotspot-tilt, 0deg));
+}
+.bn8-hotspot.bn8-oriented.bn8-v-pin:hover::before,
+.bn8-hotspot.bn8-oriented.bn8-v-pin:focus-visible::before {
+  transform: rotate(-45deg) perspective(90px) rotateX(var(--bn8-hotspot-tilt, 0deg)) scale(1.1);
+}
+.bn8-hotspot.bn8-oriented.bn8-v-filled::before,
+.bn8-hotspot.bn8-oriented.bn8-v-ring::before {
+  transform: perspective(90px) rotateX(var(--bn8-hotspot-tilt, 0deg));
+}
+.bn8-hotspot.bn8-oriented.bn8-v-filled:hover::before,
+.bn8-hotspot.bn8-oriented.bn8-v-filled:focus-visible::before,
+.bn8-hotspot.bn8-oriented.bn8-v-ring:hover::before,
+.bn8-hotspot.bn8-oriented.bn8-v-ring:focus-visible::before {
+  transform: perspective(90px) rotateX(var(--bn8-hotspot-tilt, 0deg)) scale(1.1);
+}
+
+/* ---- معاينات المقارنة داخل اللوحة ---- */
+#arrow-editor .ae-swatches {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+#arrow-editor .ae-swatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 2px 7px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: linear-gradient(90deg, #6f6252 0 50%, #d9d2c6 50% 100%);
+  cursor: pointer;
+  font: inherit;
+}
+#arrow-editor .ae-swatch.is-active {
+  border-color: #8fd0a6;
+  box-shadow: 0 0 0 2px rgba(143, 208, 166, 0.35);
+}
+#arrow-editor .ae-swatch .bn8-hotspot {
+  position: relative;
+  display: block;
+  width: 56px;
+  height: 56px;
+  transform: scale(0.82);
+}
+#arrow-editor .ae-swatch b {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+  line-height: 1.25;
+  text-align: center;
+}
+
+#arrow-editor .ae-size-controls,
+#arrow-editor .ae-ring-controls {
+  margin-top: 9px;
+  padding: 8px 9px;
+  border: 1px solid rgba(143, 208, 166, 0.35);
+  border-radius: 9px;
+  background: rgba(143, 208, 166, 0.07);
+}
+#arrow-editor .ae-size-controls[hidden],
+#arrow-editor .ae-ring-controls[hidden] {
+  display: none;
+}
+#arrow-editor .ae-size-head,
+#arrow-editor .ae-size-adjust,
+#arrow-editor .ae-size-adjust label {
+  display: flex;
+  align-items: center;
+}
+#arrow-editor .ae-size-head {
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+#arrow-editor .ae-size-head output {
+  color: #8fd0a6;
+  font-weight: 700;
+  direction: ltr;
+  font-variant-numeric: tabular-nums;
+}
+#arrow-editor .ae-size-adjust {
+  gap: 8px;
+}
+#arrow-editor .ae-size-adjust label {
+  flex: 1;
+  min-width: 0;
+  gap: 5px;
+  font-size: 12px;
+}
+#arrow-editor .ae-size-adjust label span {
+  color: #b9b3a8;
+  font-size: 10.5px;
+}
+#arrow-editor .ae-size-adjust input {
+  flex: 1;
+  min-width: 0;
+  accent-color: #8fd0a6;
+}
+#arrow-editor .ae-size-adjust button {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 7px;
+  background: #303640;
+  color: #fff;
+  font: 700 18px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+#arrow-editor .ae-size-adjust button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+#arrow-editor .ae-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 7px;
+  font-size: 12px;
+}
+#arrow-editor .ae-check input {
+  accent-color: #8fd0a6;
+}
+
+#arrow-editor .ae-orientation {
+  margin-top: 9px;
+  padding: 8px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+#arrow-editor .ae-orientation[hidden] {
+  display: none;
+}
+
+#arrow-editor .ae-angle {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+#arrow-editor .ae-angle span {
+  color: #b9b3a8;
+  font-size: 10px;
+}
+
+#arrow-editor .ae-angle input {
+  min-width: 0;
+  accent-color: #8fd0a6;
+}
+
+#arrow-editor .ae-angle output {
+  min-width: 28px;
+  color: #8fd0a6;
+  font-size: 11px;
+  font-weight: 700;
+  direction: ltr;
+}
+
+#arrow-editor .ae-scene-control {
+  margin-top: 8px;
+  padding: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+#arrow-editor .ae-control-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 7px 0 5px;
+  color: #d8d4cc;
+  font-size: 11px;
+}
+
+#arrow-editor .ae-control-head:first-child {
+  margin-top: 0;
+}
+
+#arrow-editor .ae-control-head output {
+  min-width: 42px;
+  color: #8fd0a6;
+  font-weight: 700;
+  direction: ltr;
+  text-align: left;
+}
+
+#arrow-editor .ae-step-slider {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 7px;
+}
+
+#arrow-editor .ae-step-slider input {
+  width: 100%;
+  min-width: 0;
+  accent-color: #8fd0a6;
+}
+
+#arrow-editor .ae-step-slider button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 7px;
+  background: #303640;
+  color: #fff;
+  font: 700 18px/1 system-ui, sans-serif;
+}
+
+#arrow-editor .ae-dual-range {
+  --range-min: 0%;
+  --range-max: 100%;
+  position: relative;
+  height: 28px;
+  direction: ltr;
+}
+
+#arrow-editor .ae-range-track {
+  position: absolute;
+  inset: 12px 0 auto;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    #50545b 0 var(--range-min),
+    #8fd0a6 var(--range-min) var(--range-max),
+    #50545b var(--range-max) 100%
+  );
+}
+
+#arrow-editor .ae-dual-range input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  margin: 0;
+  background: transparent;
+  pointer-events: none;
+  appearance: none;
+  direction: ltr;
+}
+
+#arrow-editor .ae-dual-range [data-ae="zoom-min"] {
+  z-index: 2;
+}
+
+#arrow-editor .ae-dual-range [data-ae="zoom-max"] {
+  z-index: 1;
+}
+
+#arrow-editor .ae-dual-range input:focus-visible {
+  z-index: 3;
+}
+
+#arrow-editor .ae-dual-range input::-webkit-slider-runnable-track {
+  height: 4px;
+  background: transparent;
+}
+
+#arrow-editor .ae-dual-range input::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+  margin-top: -7px;
+  border: 2px solid #172027;
+  border-radius: 50%;
+  background: #8fd0a6;
+  appearance: none;
+  pointer-events: auto;
+}
+
+#arrow-editor .ae-dual-range input::-moz-range-track {
+  height: 4px;
+  background: transparent;
+}
+
+#arrow-editor .ae-dual-range input::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 2px solid #172027;
+  border-radius: 50%;
+  background: #8fd0a6;
+  pointer-events: auto;
+}
+
+#arrow-editor .ae-limit-steps {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 3px;
+  direction: ltr;
+}
+
+#arrow-editor .ae-limit-steps > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #b9b3a8;
+  font-size: 10px;
+  direction: ltr;
+}
+
+#arrow-editor .ae-limit-steps button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  background: #303640;
+  color: #fff;
+  font: 700 15px/1 system-ui, sans-serif;
+}
+
+#arrow-editor button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+#arrow-editor .ae-nadir-controls {
+  border-color: rgba(143, 208, 166, 0.3);
+  background: rgba(0, 0, 0, 0.16);
+}
+
+#arrow-editor .ae-nadir-scene-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 11px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 11px;
+}
+
+#arrow-editor .ae-nadir-scene-head span {
+  color: #b9b3a8;
+  font-size: 10px;
+}
+
+#arrow-editor .ae-nadir-scene-head span.is-custom {
+  color: #8fd0a6;
+  font-weight: 700;
+}
+
+#arrow-editor .ae-color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 0;
+}
+
+#arrow-editor .ae-color-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#arrow-editor .ae-color-row input[type="color"] {
+  width: 44px;
+  height: 30px;
+  padding: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  background: #20252c;
+}
+
+#arrow-editor .ae-color-row output {
+  direction: ltr;
+  color: #8fd0a6;
+  font: 700 12px/1.2 ui-monospace, monospace;
+}
+
+.psv-container.ae-picking-color,
+.psv-container.ae-picking-color * {
+  cursor: crosshair !important;
+}
+
+#arrow-editor .ae-color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 0;
+}
+
+#arrow-editor .ae-color-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#arrow-editor .ae-color-row input[type="color"] {
+  width: 44px;
+  height: 30px;
+  padding: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  background: #20252c;
+}
+
+#arrow-editor .ae-color-row output {
+  direction: ltr;
+  color: #8fd0a6;
+  font: 700 12px/1.2 ui-monospace, monospace;
+}
+
+#viewer.ae-picking-color,
+#viewer.ae-picking-color * {
+  cursor: crosshair !important;
+}

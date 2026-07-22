@@ -1,0 +1,516 @@
+// src/beit-nhar-8/arrow-editor.js
+var CSS_HREF = "./arrow-editor.css";
+var HOTSPOT_VARIANTS = [
+  { id: "ring", label: "\u062D\u0644\u0642\u0629 \u0646\u0627\u0628\u0636\u0629" },
+  { id: "filled", label: "\u062F\u0627\u0626\u0631\u0629 \u0645\u0645\u062A\u0644\u0626\u0629" },
+  { id: "pin", label: "\u062F\u0628\u0648\u0633 \u0645\u0648\u0642\u0639" },
+  { id: "door", label: "\u0628\u0648\u0627\u0628\u0629" }
+];
+var toDeg = (rad) => +(rad * 180 / Math.PI).toFixed(2);
+var norm360 = (d) => +((d % 360 + 360) % 360).toFixed(2);
+function createTourModel(nodes) {
+  const model = {
+    nodes,
+    getNode(id) {
+      return nodes.find((n) => n.id === id) || null;
+    },
+    /** يعيد دائمًا مصفوفة — حتى لو لم يُعرَّف links في المشهد. */
+    listLinks(nodeId) {
+      const node = model.getNode(nodeId);
+      if (!node) return [];
+      if (!Array.isArray(node.links)) node.links = [];
+      return node.links;
+    },
+    listNodeIds() {
+      return nodes.map((n) => n.id);
+    },
+    /** وجهات ممكنة لرابط جديد (لواجهة الإضافة مستقبلًا). */
+    availableTargets(nodeId) {
+      return model.listNodeIds().filter((id) => id !== nodeId);
+    },
+    setLinkPosition(nodeId, index, position) {
+      const links = model.listLinks(nodeId);
+      const link = links[index];
+      if (!link) return null;
+      link.position = position;
+      return link;
+    },
+    /** يغيّر الوجهة فقط؛ يبقي position وdata.destinationView كما هما. */
+    setLinkTarget(nodeId, index, targetNodeId) {
+      const link = model.listLinks(nodeId)[index];
+      if (!link || !model.getNode(targetNodeId)) return null;
+      link.nodeId = targetNodeId;
+      return link;
+    },
+    /* اتجاه الكاميرا بعد الوصول إلى المشهد الهدف.
+     * يُخزَّن على الرابط المصدر في link.data.destinationView، ويُقرأ في
+     * viewer.js عبر transitionOptions -> rotateTo.
+     * منفصل تمامًا عن link.position لأن كل صورة لها أصل yaw مستقل. */
+    getDestinationView(nodeId, index) {
+      return model.listLinks(nodeId)[index]?.data?.destinationView ?? null;
+    },
+    setDestinationView(nodeId, index, view) {
+      const link = model.listLinks(nodeId)[index];
+      if (!link) return null;
+      if (!link.data) link.data = {};
+      link.data.destinationView = view;
+      return link;
+    },
+    clearDestinationView(nodeId, index) {
+      const link = model.listLinks(nodeId)[index];
+      if (!link?.data) return false;
+      delete link.data.destinationView;
+      if (!Object.keys(link.data).length) delete link.data;
+      return true;
+    },
+    /* جاهزة للاستخدام لاحقًا من واجهة الإضافة/الحذف — غير مستعملة الآن. */
+    addLink(nodeId, targetNodeId, position) {
+      const links = model.listLinks(nodeId);
+      links.push({ nodeId: targetNodeId, position });
+      return links.length - 1;
+    },
+    removeLink(nodeId, index) {
+      const links = model.listLinks(nodeId);
+      if (index < 0 || index >= links.length) return false;
+      links.splice(index, 1);
+      return true;
+    },
+    /** صيغة جاهزة للّصق داخل NODES في viewer.js */
+    serializeNode(nodeId) {
+      const links = model.listLinks(nodeId);
+      if (!links.length) return "links: [],";
+      const body = links.map((l) => {
+        const view = l.data?.destinationView;
+        return `      {
+        nodeId: "${l.nodeId}",
+        position: { yaw: "${l.position.yaw}", pitch: "${l.position.pitch}" },
+` + (view ? `        data: { destinationView: { yaw: "${view.yaw}", pitch: "${view.pitch}" } },
+` : "") + `      },`;
+      }).join("\n");
+      return `links: [
+${body}
+    ],`;
+    },
+    serializeAll() {
+      return nodes.map((n) => `// ${n.id}
+${model.serializeNode(n.id)}`).join("\n\n");
+    }
+  };
+  return model;
+}
+function createNavigationGuard(viewer, tour, onBlocked) {
+  let allow = false;
+  let previewing = false;
+  viewer.addEventListener(
+    "ready",
+    () => {
+      const original = tour.setCurrentNode.bind(tour);
+      tour.setCurrentNode = (...args) => {
+        if (!allow && !previewing) {
+          onBlocked();
+          return;
+        }
+        allow = false;
+        return original(...args);
+      };
+    },
+    { once: true }
+  );
+  return {
+    /* fromLink مهم: المكوّن ينتقل عند نقر السهم عبر
+     *   setCurrentNode(link.nodeId, null, link)
+     * وهو ما يجعله يحسب rotateTo. تمريره هنا يجعل معاينة المحرر
+     * مطابقة تمامًا لما يراه الزائر عند وصوله. */
+    go(nodeId, fromLink = null) {
+      allow = true;
+      tour.setCurrentNode(nodeId, null, fromLink);
+    },
+    setPreviewing(value) {
+      previewing = value;
+    }
+  };
+}
+function loadStyles() {
+  if (document.querySelector("link[data-arrow-editor]")) return;
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = CSS_HREF;
+  link.setAttribute("data-arrow-editor", "");
+  document.head.appendChild(link);
+}
+function createPanel({ viewer, tour, model, nav }) {
+  let selectedIndex = 0;
+  let hotspotVariant = "filled";
+  let ringWidth = 34;
+  let ringOnGround = true;
+  let previewing = false;
+  const panel = document.createElement("div");
+  panel.id = "arrow-editor";
+  panel.dir = "rtl";
+  panel.innerHTML = `
+    <div class="ae-head">
+      <b>\u0648\u0636\u0639 \u062A\u062D\u062F\u064A\u062F \u0627\u0644\u0623\u0633\u0647\u0645</b>
+      <div class="ae-head-actions">
+        <button type="button" data-ae="preview">\u0645\u0639\u0627\u064A\u0646\u0629 \u0643\u0632\u0627\u0626\u0631</button>
+        <button type="button" class="ae-min" title="\u0637\u064A\u0651">\u2013</button>
+      </div>
+    </div>
+    <div class="ae-body">
+      <p class="ae-hint">\u0627\u0646\u0642\u0631 \u0646\u0642\u0631\u064B\u0627 \u0645\u0632\u062F\u0648\u062C\u064B\u0627 \u062F\u0627\u062E\u0644 \u0627\u0644\u0635\u0648\u0631\u0629 \u0644\u0646\u0642\u0644 \u0627\u0644\u0633\u0647\u0645 \u0627\u0644\u0645\u062D\u062F\u062F \u0625\u0644\u0649 \u0630\u0644\u0643 \u0627\u0644\u0645\u0643\u0627\u0646.</p>
+      <div class="ae-row"><span>\u0627\u0644\u0645\u0634\u0647\u062F \u0627\u0644\u062D\u0627\u0644\u064A</span><b data-ae="node">\u2014</b></div>
+      <div class="ae-row"><span>\u0627\u0644\u0645\u0624\u0634\u0631</span><b data-ae="cursor">\u2014</b></div>
+      <div class="ae-row"><span>\u0645\u0631\u0643\u0632 \u0627\u0644\u0634\u0627\u0634\u0629</span><b data-ae="center">\u2014</b></div>
+      <label class="ae-row ae-sel">
+        <span>\u0627\u0644\u0633\u0647\u0645</span>
+        <select data-ae="link"></select>
+      </label>
+      <div class="ae-route">
+        <div class="ae-row"><span>\u0627\u0644\u0645\u0634\u0647\u062F \u0627\u0644\u0645\u0635\u062F\u0631</span><b data-ae="source">\u2014</b></div>
+        <div class="ae-row"><span>\u0627\u0644\u0648\u062C\u0647\u0629 \u0627\u0644\u0645\u062D\u062F\u062F\u0629</span><b data-ae="target">\u2014</b></div>
+        <div class="ae-scenes" data-ae="scenes" role="group" aria-label="\u0627\u062E\u062A\u0631 \u0645\u0634\u0647\u062F \u0627\u0644\u0648\u062C\u0647\u0629"></div>
+      </div>
+      <div class="ae-actions">
+        <button type="button" data-ae="center-btn">\u0636\u0639 \u0627\u0644\u0633\u0647\u0645 \u0641\u064A \u0645\u0631\u0643\u0632 \u0627\u0644\u0634\u0627\u0634\u0629</button>
+        <button type="button" data-ae="goto">\u0627\u0646\u062A\u0642\u0644 \u0644\u0647\u0630\u0627 \u0627\u0644\u0645\u0634\u0647\u062F</button>
+      </div>
+
+      <div class="ae-sep">\u0645\u0642\u0627\u0631\u0646\u0629 \u0634\u0643\u0644 \u0646\u0642\u0637\u0629 \u0627\u0644\u0627\u0646\u062A\u0642\u0627\u0644</div>
+      <div class="ae-swatches" data-ae="variants" role="group" aria-label="\u0634\u0643\u0644 \u0646\u0642\u0637\u0629 \u0627\u0644\u0627\u0646\u062A\u0642\u0627\u0644">
+        ${HOTSPOT_VARIANTS.map(
+    ({ id, label }) => `
+            <button type="button" class="ae-swatch${id === "filled" ? " is-active" : ""}"
+              data-variant="${id}" aria-pressed="${id === "filled"}">
+              <span class="bn8-hotspot${id === "filled" ? "" : ` bn8-v-${id}`}" aria-hidden="true"></span>
+              <b>${label}</b>
+            </button>`
+  ).join("")}
+      </div>
+      <div class="ae-ring-controls" data-ae="ring-controls" hidden>
+        <label class="ae-range">
+          <span>\u062D\u062C\u0645 \u0627\u0644\u062D\u0644\u0642\u0629</span>
+          <input type="range" data-ae="ring-size" min="20" max="70" step="1" value="34">
+          <output data-ae="ring-size-out">34 \xD7 16</output>
+        </label>
+        <label class="ae-check">
+          <input type="checkbox" data-ae="ring-ground" checked>
+          <span>\u0645\u0638\u0647\u0631 \u0623\u0631\u0636\u064A</span>
+        </label>
+      </div>
+
+      <div class="ae-sep">\u0627\u062A\u062C\u0627\u0647 \u0627\u0644\u0648\u0635\u0648\u0644 \u0644\u0644\u0645\u0634\u0647\u062F \u0627\u0644\u0647\u062F\u0641</div>
+      <div class="ae-row"><span>\u0645\u062D\u0641\u0648\u0638</span><b data-ae="dest">\u2014 (\u0633\u0644\u0648\u0643 PSV \u0627\u0644\u0627\u0641\u062A\u0631\u0627\u0636\u064A)</b></div>
+      <div class="ae-actions">
+        <button type="button" data-ae="dest-set">\u0627\u0636\u0628\u0637 \u0627\u062A\u062C\u0627\u0647 \u0627\u0644\u0648\u0635\u0648\u0644</button>
+        <button type="button" data-ae="dest-clear">\u0645\u0633\u062D</button>
+      </div>
+      <div class="ae-capture" data-ae="capture" hidden>
+        <p>\u0648\u062C\u0651\u0647 \u0627\u0644\u0643\u0627\u0645\u064A\u0631\u0627 \u0643\u0645\u0627 \u062A\u0631\u064A\u062F \u0623\u0646 \u064A\u0631\u0627\u0647\u0627 \u0627\u0644\u0632\u0627\u0626\u0631 \u0639\u0646\u062F \u0648\u0635\u0648\u0644\u0647\u060C \u062B\u0645 \u0627\u062D\u0641\u0638.</p>
+        <div class="ae-actions">
+          <button type="button" data-ae="dest-save">\u0627\u062D\u0641\u0638 \u0627\u062A\u062C\u0627\u0647 \u0627\u0644\u0648\u0635\u0648\u0644</button>
+          <button type="button" data-ae="dest-cancel">\u0625\u0644\u063A\u0627\u0621</button>
+        </div>
+      </div>
+
+      <pre data-ae="out">\u2014</pre>
+      <div class="ae-actions">
+        <button type="button" data-ae="copy-node">\u0646\u0633\u062E \u0631\u0648\u0627\u0628\u0637 \u0627\u0644\u0645\u0634\u0647\u062F \u0627\u0644\u062D\u0627\u0644\u064A</button>
+        <button type="button" data-ae="copy-all">\u0646\u0633\u062E \u0627\u0644\u062C\u0648\u0644\u0629 \u0643\u0627\u0645\u0644\u0629</button>
+      </div>
+
+      <p class="ae-note" data-ae="note"></p>
+    </div>`;
+  document.body.appendChild(panel);
+  document.body.classList.add("ae-on");
+  const previewExit = document.createElement("button");
+  previewExit.type = "button";
+  previewExit.id = "ae-preview-exit";
+  previewExit.textContent = "\u0627\u0644\u0639\u0648\u062F\u0629 \u0644\u0644\u062A\u062D\u0631\u064A\u0631 \xB7 Esc";
+  previewExit.hidden = true;
+  document.body.appendChild(previewExit);
+  const crosshair = document.createElement("div");
+  crosshair.id = "ae-crosshair";
+  viewer.container.appendChild(crosshair);
+  const $ = (name) => panel.querySelector(`[data-ae="${name}"]`);
+  const els = {
+    node: $("node"),
+    cursor: $("cursor"),
+    center: $("center"),
+    link: $("link"),
+    out: $("out"),
+    note: $("note"),
+    centerBtn: $("center-btn"),
+    goto: $("goto"),
+    dest: $("dest"),
+    destSet: $("dest-set"),
+    destClear: $("dest-clear"),
+    capture: $("capture"),
+    variants: $("variants"),
+    ringControls: $("ring-controls"),
+    ringSize: $("ring-size"),
+    ringSizeOut: $("ring-size-out"),
+    ringGround: $("ring-ground"),
+    preview: $("preview"),
+    source: $("source"),
+    target: $("target"),
+    scenes: $("scenes")
+  };
+  const currentNodeId = () => tour.getCurrentNode()?.id ?? model.nodes[0]?.id ?? null;
+  let capturing = null;
+  function note(msg) {
+    els.note.textContent = msg;
+    clearTimeout(note._t);
+    note._t = setTimeout(() => els.note.textContent = "", 2600);
+  }
+  async function copy(text, msg) {
+    try {
+      await navigator.clipboard.writeText(text);
+      note(msg);
+    } catch {
+      prompt("\u0627\u0646\u0633\u062E \u0627\u0644\u0642\u064A\u0645:", text);
+    }
+  }
+  function render() {
+    const nodeId = currentNodeId();
+    const links = nodeId ? model.listLinks(nodeId) : [];
+    if (selectedIndex >= links.length) selectedIndex = 0;
+    els.node.textContent = nodeId ?? "\u2014";
+    els.out.textContent = nodeId ? model.serializeNode(nodeId) : "\u2014";
+    els.link.innerHTML = links.length ? links.map((l, i) => `<option value="${i}">\u2192 ${l.nodeId}</option>`).join("") : `<option value="">\u0644\u0627 \u062A\u0648\u062C\u062F \u0631\u0648\u0627\u0628\u0637 \u0641\u064A \u0647\u0630\u0627 \u0627\u0644\u0645\u0634\u0647\u062F</option>`;
+    els.link.value = links.length ? String(selectedIndex) : "";
+    els.link.disabled = !links.length;
+    const hasLink = links.length > 0;
+    const selectedLink = hasLink ? links[selectedIndex] : null;
+    const sourceNode = nodeId ? model.getNode(nodeId) : null;
+    const targetNode = selectedLink ? model.getNode(selectedLink.nodeId) : null;
+    els.centerBtn.disabled = !hasLink;
+    els.goto.disabled = !hasLink;
+    els.source.textContent = sourceNode ? `${sourceNode.name} (${sourceNode.id})` : "\u2014";
+    els.target.textContent = targetNode ? `${targetNode.name} (${targetNode.id})` : "\u2014";
+    els.scenes.innerHTML = model.nodes.map((scene) => {
+      const active = scene.id === selectedLink?.nodeId;
+      const self = scene.id === nodeId;
+      return `
+          <button type="button" class="ae-scene${active ? " is-active" : ""}${self ? " is-self" : ""}"
+            data-scene-id="${scene.id}" aria-pressed="${active}">
+            <img src="${scene.panorama}" alt="" loading="lazy">
+            <span><b>${scene.name}</b><small>${scene.id}${self ? " \xB7 \u0627\u0644\u0645\u0634\u0647\u062F \u0627\u0644\u062D\u0627\u0644\u064A" : ""}</small></span>
+          </button>`;
+    }).join("");
+    els.capture.hidden = !capturing;
+    if (capturing) {
+      const v = model.getDestinationView(capturing.sourceNodeId, capturing.linkIndex);
+      els.dest.textContent = `\u0627\u0644\u062A\u0642\u0627\u0637 \u0644\u0640 ${capturing.sourceNodeId} \u2192 ${capturing.targetNodeId}`;
+      els.destSet.disabled = true;
+      els.destClear.disabled = !v;
+    } else {
+      const v = hasLink ? model.getDestinationView(nodeId, selectedIndex) : null;
+      els.dest.textContent = v ? `yaw ${v.yaw} \xB7 pitch ${v.pitch}` : "\u2014 (\u0633\u0644\u0648\u0643 PSV \u0627\u0644\u0627\u0641\u062A\u0631\u0627\u0636\u064A)";
+      els.destSet.disabled = !hasLink;
+      els.destClear.disabled = !v;
+    }
+  }
+  function place(yawRad, pitchRad) {
+    const nodeId = currentNodeId();
+    if (!nodeId) return;
+    const updated = model.setLinkPosition(nodeId, selectedIndex, {
+      yaw: `${norm360(toDeg(yawRad))}deg`,
+      pitch: `${toDeg(pitchRad)}deg`
+    });
+    if (!updated) {
+      note("\u0644\u0627 \u064A\u0648\u062C\u062F \u0633\u0647\u0645 \u0645\u062D\u062F\u062F \u0641\u064A \u0647\u0630\u0627 \u0627\u0644\u0645\u0634\u0647\u062F.");
+      return;
+    }
+    tour.updateNode({ id: nodeId, links: model.listLinks(nodeId) });
+    render();
+    copy(model.serializeNode(nodeId), "\u062A\u0645 \u0646\u0642\u0644 \u0627\u0644\u0633\u0647\u0645 \u0648\u0646\u0633\u062E \u0627\u0644\u0642\u064A\u0645.");
+  }
+  function setPreviewMode(value) {
+    previewing = value;
+    nav.setPreviewing(value);
+    document.body.classList.toggle("ae-preview", value);
+    previewExit.hidden = !value;
+    if (!value) render();
+  }
+  els.preview.addEventListener("click", () => setPreviewMode(true));
+  previewExit.addEventListener("click", () => setPreviewMode(false));
+  document.addEventListener("keydown", (event) => {
+    if (previewing && event.key === "Escape") setPreviewMode(false);
+  });
+  function syncRenderedRingHotspots(ringHeight) {
+    for (const hotspot of viewer.container.querySelectorAll(
+      ".psv-virtual-tour-link.bn8-hotspot"
+    )) {
+      hotspot.style.setProperty("--bn8-ring-width", `${ringWidth}px`);
+      hotspot.style.setProperty("--bn8-ring-height", `${ringHeight}px`);
+    }
+  }
+  function applyRingAppearance() {
+    const ringHeight = Math.round(ringWidth * 16 / 34);
+    viewer.container.style.setProperty("--bn8-ring-width", `${ringWidth}px`);
+    viewer.container.style.setProperty("--bn8-ring-height", `${ringHeight}px`);
+    viewer.container.classList.toggle("bn8-ring-ground", ringOnGround);
+    syncRenderedRingHotspots(ringHeight);
+    els.ringSizeOut.value = `${ringWidth} \xD7 ${ringHeight}`;
+  }
+  const hotspotObserver = new MutationObserver(() => {
+    const ringHeight = Math.round(ringWidth * 16 / 34);
+    syncRenderedRingHotspots(ringHeight);
+  });
+  hotspotObserver.observe(viewer.container, { childList: true, subtree: true });
+  applyRingAppearance();
+  els.variants.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-variant]");
+    if (!button) return;
+    hotspotVariant = button.dataset.variant;
+    for (const variant of HOTSPOT_VARIANTS) {
+      viewer.container.classList.toggle(
+        `bn8-preview-${variant.id}`,
+        variant.id === hotspotVariant && variant.id !== "filled"
+      );
+    }
+    for (const swatch of els.variants.querySelectorAll("[data-variant]")) {
+      const active = swatch.dataset.variant === hotspotVariant;
+      swatch.classList.toggle("is-active", active);
+      swatch.setAttribute("aria-pressed", String(active));
+    }
+    els.ringControls.hidden = hotspotVariant !== "ring";
+  });
+  els.ringSize.addEventListener("input", () => {
+    ringWidth = Number(els.ringSize.value);
+    applyRingAppearance();
+  });
+  els.ringGround.addEventListener("change", () => {
+    ringOnGround = els.ringGround.checked;
+    applyRingAppearance();
+  });
+  panel.querySelector(".ae-min").addEventListener("click", () => {
+    panel.classList.toggle("is-min");
+  });
+  els.link.addEventListener("change", () => {
+    selectedIndex = Number(els.link.value) || 0;
+    render();
+  });
+  els.scenes.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-scene-id]");
+    if (!button) return;
+    const sourceNodeId = currentNodeId();
+    const targetNodeId = button.dataset.sceneId;
+    if (!sourceNodeId) return;
+    if (targetNodeId === sourceNodeId && !confirm("\u0647\u0630\u0647 \u0627\u0644\u0648\u062C\u0647\u0629 \u0647\u064A \u0627\u0644\u0645\u0634\u0647\u062F \u0627\u0644\u062D\u0627\u0644\u064A \u0646\u0641\u0633\u0647. \u0647\u0644 \u062A\u0631\u064A\u062F \u0625\u0646\u0634\u0627\u0621 \u0627\u0644\u0631\u0627\u0628\u0637 \u0627\u0644\u0630\u0627\u062A\u064A\u061F")) {
+      return;
+    }
+    const link = model.listLinks(sourceNodeId)[selectedIndex];
+    const previousTargetId = link?.nodeId;
+    const updated = model.setLinkTarget(sourceNodeId, selectedIndex, targetNodeId);
+    if (!updated) return;
+    try {
+      tour.updateNode({ id: sourceNodeId, links: model.listLinks(sourceNodeId) });
+    } catch (error) {
+      model.setLinkTarget(sourceNodeId, selectedIndex, previousTargetId);
+      render();
+      note("\u062A\u0639\u0630\u0651\u0631 \u062A\u0637\u0628\u064A\u0642 \u0647\u0630\u0647 \u0627\u0644\u0648\u062C\u0647\u0629\u061B \u0623\u0639\u064A\u062F\u062A \u0627\u0644\u0648\u062C\u0647\u0629 \u0627\u0644\u0633\u0627\u0628\u0642\u0629.");
+      return;
+    }
+    render();
+    note(`\u062A\u0645 \u062A\u063A\u064A\u064A\u0631 \u0627\u0644\u0648\u062C\u0647\u0629 \u0625\u0644\u0649 ${model.getNode(targetNodeId).name}.`);
+  });
+  els.centerBtn.addEventListener("click", () => {
+    const p = viewer.getPosition();
+    place(p.yaw, p.pitch);
+  });
+  els.goto.addEventListener("click", () => {
+    const link = model.listLinks(currentNodeId())[selectedIndex];
+    if (link) nav.go(link.nodeId, link);
+  });
+  els.destSet.addEventListener("click", () => {
+    const sourceNodeId = currentNodeId();
+    const link = model.listLinks(sourceNodeId)[selectedIndex];
+    if (!link) return;
+    capturing = { sourceNodeId, linkIndex: selectedIndex, targetNodeId: link.nodeId };
+    nav.go(link.nodeId, link);
+    note("\u0648\u062C\u0651\u0647 \u0627\u0644\u0643\u0627\u0645\u064A\u0631\u0627 \u062B\u0645 \u0627\u0636\u063A\u0637 \xAB\u0627\u062D\u0641\u0638 \u0627\u062A\u062C\u0627\u0647 \u0627\u0644\u0648\u0635\u0648\u0644\xBB.");
+  });
+  els.destClear.addEventListener("click", () => {
+    const t = capturing ? { id: capturing.sourceNodeId, i: capturing.linkIndex } : { id: currentNodeId(), i: selectedIndex };
+    model.clearDestinationView(t.id, t.i);
+    render();
+    note("\u0623\u064F\u0644\u063A\u064A \u0627\u062A\u062C\u0627\u0647 \u0627\u0644\u0648\u0635\u0648\u0644 \u2014 \u0633\u064A\u0639\u0648\u062F \u0644\u0633\u0644\u0648\u0643 PSV \u0627\u0644\u0627\u0641\u062A\u0631\u0627\u0636\u064A.");
+  });
+  $("dest-save").addEventListener("click", () => {
+    if (!capturing) return;
+    const p = viewer.getPosition();
+    model.setDestinationView(capturing.sourceNodeId, capturing.linkIndex, {
+      yaw: `${norm360(toDeg(p.yaw))}deg`,
+      pitch: `${toDeg(p.pitch)}deg`
+    });
+    const src = capturing.sourceNodeId;
+    capturing = null;
+    nav.go(src);
+    render();
+    copy(model.serializeNode(src), "\u062D\u064F\u0641\u0638 \u0627\u062A\u062C\u0627\u0647 \u0627\u0644\u0648\u0635\u0648\u0644 \u0648\u0646\u064F\u0633\u062E\u062A \u0627\u0644\u0642\u064A\u0645.");
+  });
+  $("dest-cancel").addEventListener("click", () => {
+    const src = capturing?.sourceNodeId;
+    capturing = null;
+    if (src) nav.go(src);
+    render();
+  });
+  $("copy-node").addEventListener("click", () => {
+    const nodeId = currentNodeId();
+    if (nodeId) copy(model.serializeNode(nodeId), "\u062A\u0645 \u0646\u0633\u062E \u0631\u0648\u0627\u0628\u0637 \u0627\u0644\u0645\u0634\u0647\u062F.");
+  });
+  $("copy-all").addEventListener(
+    "click",
+    () => copy(model.serializeAll(), "\u062A\u0645 \u0646\u0633\u062E \u0627\u0644\u062C\u0648\u0644\u0629 \u0643\u0627\u0645\u0644\u0629.")
+  );
+  viewer.container.addEventListener("mousemove", (e) => {
+    const r = viewer.container.getBoundingClientRect();
+    try {
+      const pos = viewer.dataHelper.viewerCoordsToSphericalCoords({
+        x: e.clientX - r.left,
+        y: e.clientY - r.top
+      });
+      els.cursor.textContent = `yaw ${norm360(toDeg(pos.yaw))}\xB0  \xB7  pitch ${toDeg(pos.pitch)}\xB0`;
+    } catch {
+      els.cursor.textContent = "\u2014";
+    }
+  });
+  const updateCenter = () => {
+    const p = viewer.getPosition();
+    els.center.textContent = `yaw ${norm360(toDeg(p.yaw))}\xB0  \xB7  pitch ${toDeg(p.pitch)}\xB0`;
+  };
+  viewer.addEventListener("position-updated", updateCenter);
+  viewer.addEventListener("dblclick", ({ data }) => {
+    if (!previewing) place(data.yaw, data.pitch);
+  });
+  tour.addEventListener("node-changed", () => {
+    selectedIndex = 0;
+    render();
+  });
+  viewer.addEventListener("ready", () => {
+    render();
+    updateCenter();
+  });
+  render();
+  return { note, render, setPreviewMode };
+}
+function initArrowEditor({ viewer, tour, nodes }) {
+  loadStyles();
+  const model = createTourModel(nodes);
+  let panel = null;
+  const nav = createNavigationGuard(
+    viewer,
+    tour,
+    () => panel?.note('\u0627\u0644\u062A\u0646\u0642\u0644 \u0645\u0639\u0637\u0651\u0644 \u0647\u0646\u0627 \u2014 \u0627\u0633\u062A\u062E\u062F\u0645 \u0632\u0631 "\u0627\u0646\u062A\u0642\u0644 \u0644\u0647\u0630\u0627 \u0627\u0644\u0645\u0634\u0647\u062F".')
+  );
+  panel = createPanel({ viewer, tour, model, nav });
+  const api = { model, panel, nav, viewer, tour };
+  window.psv = viewer;
+  window.tour = tour;
+  window.NODES = nodes;
+  window.arrowEditor = api;
+  return api;
+}
+export {
+  initArrowEditor
+};
