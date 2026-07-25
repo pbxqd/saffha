@@ -1,7 +1,7 @@
 import {
   cloneTourConfiguration,
   validateTourConfiguration
-} from "./chunks/chunk-NEFSLMRJ.js";
+} from "./chunks/chunk-DH4XIP5O.js";
 
 // node_modules/three/build/three.core.js
 var REVISION = "184";
@@ -35750,30 +35750,40 @@ if (!publishedValidation.valid) {
 }
 var TOUR_SETTINGS = cloneTourConfiguration(PUBLISHED_CONFIG).tourSettings;
 var NODES = cloneTourConfiguration(PUBLISHED_CONFIG).scenes;
-var editorMode = new URLSearchParams(location.search).get("edit") === "1";
+var VISITOR_ONLY = false;
+var editorMode = !VISITOR_ONLY && new URLSearchParams(location.search).get("edit") === "1";
+var runtimeAssetUrl = (value) => typeof value === "string" && value.startsWith("/images/beit-nhar-8/") ? new URL(`.${value}`, import.meta.url).href : value;
 async function prepareTiledPanoramas() {
   if (editorMode) return;
   await Promise.all(NODES.map(async (node) => {
+    const originalPath = node.panorama;
+    node.thumbnail = runtimeAssetUrl(node.thumbnail);
     if (!node.tiles?.manifest || !node.tiles.version) return;
     try {
-      const response = await fetch(`${node.tiles.manifest}?v=${node.tiles.version}`, { cache: "force-cache" });
+      const manifestUrl = runtimeAssetUrl(node.tiles.manifest);
+      const response = await fetch(`${manifestUrl}?v=${node.tiles.version}`, { cache: "force-cache" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const manifest = await response.json();
-      if (manifest.sceneId !== node.id || manifest.version !== node.tiles.version || manifest.sourcePath !== node.panorama || !Array.isArray(manifest.levels) || !manifest.levels.length) {
+      if (manifest.sceneId !== node.id || manifest.generationVersion !== node.tiles.version || manifest.sourcePath !== originalPath || !Array.isArray(manifest.levels) || !manifest.levels.length) {
         throw new Error("manifest mismatch");
       }
-      node.originalPanorama = node.panorama;
+      const invalidLevel = manifest.levels.some((level) => level.width !== level.columns * manifest.preferredTileSize || level.height !== level.rows * manifest.preferredTileSize || level.columns !== level.rows * 2 || (level.columns & level.columns - 1) !== 0 || (level.rows & level.rows - 1) !== 0 || level.tileCount !== level.columns * level.rows || level.physicalTileWidth !== manifest.preferredTileSize || level.physicalTileHeight !== manifest.preferredTileSize);
+      const totalTileCount = manifest.levels.reduce((sum2, level) => sum2 + level.tileCount, 0);
+      if (!Number.isInteger(manifest.preferredTileSize) || manifest.preferredTileSize < 1 || manifest.totalTileCount !== totalTileCount || invalidLevel) {
+        throw new Error("manifest contains an unsupported tile pyramid");
+      }
+      node.originalPanorama = runtimeAssetUrl(originalPath);
       node.panorama = {
-        baseUrl: manifest.preview,
+        baseUrl: runtimeAssetUrl(manifest.preview),
         levels: manifest.levels.map((level) => ({ width: level.width, cols: level.columns, rows: level.rows })),
-        tileUrl: (col, row, level) => `${manifest.tileBasePath}/level-${level}/${col}-${row}.webp`
+        tileUrl: (col, row, level) => runtimeAssetUrl(`${manifest.tileBasePath}/level-${level}/${col}-${row}.webp`)
       };
     } catch (error2) {
       console.warn(`Tiles unavailable for ${node.id}; using original panorama.`, error2);
     }
   }));
   for (const node of NODES) if (typeof node.panorama === "string") {
-    const original = node.panorama;
+    const original = runtimeAssetUrl(node.panorama);
     const width = node.panoData?.fullWidth || 2048;
     node.originalPanorama = original;
     node.panorama = { baseUrl: original, width, cols: 2, rows: 1, tileUrl: () => null };
@@ -36276,7 +36286,7 @@ tour.addEventListener("node-changed", () => {
   }
 });
 if (new URLSearchParams(location.search).get("edit") === "1") {
-  import("./chunks/arrow-editor-DMIR3BTQ.js").then(({ initArrowEditor }) => {
+  import("./chunks/arrow-editor-HUCYBDHN.js").then(({ initArrowEditor }) => {
     initArrowEditor({
       viewer,
       tour,

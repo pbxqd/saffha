@@ -35,25 +35,49 @@ if (!publishedValidation.valid) {
 }
 const TOUR_SETTINGS = cloneTourConfiguration(PUBLISHED_CONFIG).tourSettings;
 const NODES = cloneTourConfiguration(PUBLISHED_CONFIG).scenes;
-const editorMode = new URLSearchParams(location.search).get("edit") === "1";
+const VISITOR_ONLY = __BN8_VISITOR_ONLY__;
+const editorMode = !VISITOR_ONLY && new URLSearchParams(location.search).get("edit") === "1";
+const runtimeAssetUrl = (value) =>
+  typeof value === "string" && value.startsWith("/images/beit-nhar-8/")
+    ? new URL(`.${value}`, import.meta.url).href
+    : value;
 
 async function prepareTiledPanoramas() {
   if (editorMode) return;
   await Promise.all(NODES.map(async (node) => {
+    const originalPath = node.panorama;
+    node.thumbnail = runtimeAssetUrl(node.thumbnail);
     if (!node.tiles?.manifest || !node.tiles.version) return;
     try {
-      const response = await fetch(`${node.tiles.manifest}?v=${node.tiles.version}`, { cache: "force-cache" });
+      const manifestUrl = runtimeAssetUrl(node.tiles.manifest);
+      const response = await fetch(`${manifestUrl}?v=${node.tiles.version}`, { cache: "force-cache" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const manifest = await response.json();
-      if (manifest.sceneId !== node.id || manifest.version !== node.tiles.version ||
-          manifest.sourcePath !== node.panorama || !Array.isArray(manifest.levels) || !manifest.levels.length) {
+      if (manifest.sceneId !== node.id || manifest.generationVersion !== node.tiles.version ||
+          manifest.sourcePath !== originalPath || !Array.isArray(manifest.levels) || !manifest.levels.length) {
         throw new Error("manifest mismatch");
       }
-      node.originalPanorama = node.panorama;
+      const invalidLevel = manifest.levels.some((level) =>
+        level.width !== level.columns * manifest.preferredTileSize ||
+        level.height !== level.rows * manifest.preferredTileSize ||
+        level.columns !== level.rows * 2 ||
+        (level.columns & (level.columns - 1)) !== 0 ||
+        (level.rows & (level.rows - 1)) !== 0 ||
+        level.tileCount !== level.columns * level.rows ||
+        level.physicalTileWidth !== manifest.preferredTileSize ||
+        level.physicalTileHeight !== manifest.preferredTileSize);
+      const totalTileCount = manifest.levels.reduce((sum, level) => sum + level.tileCount, 0);
+      if (!Number.isInteger(manifest.preferredTileSize) || manifest.preferredTileSize < 1 ||
+          manifest.totalTileCount !== totalTileCount ||
+          invalidLevel) {
+        throw new Error("manifest contains an unsupported tile pyramid");
+      }
+      node.originalPanorama = runtimeAssetUrl(originalPath);
       node.panorama = {
-        baseUrl: manifest.preview,
+        baseUrl: runtimeAssetUrl(manifest.preview),
         levels: manifest.levels.map((level) => ({ width: level.width, cols: level.columns, rows: level.rows })),
-        tileUrl: (col, row, level) => `${manifest.tileBasePath}/level-${level}/${col}-${row}.webp`,
+        tileUrl: (col, row, level) =>
+          runtimeAssetUrl(`${manifest.tileBasePath}/level-${level}/${col}-${row}.webp`),
       };
     } catch (error) {
       console.warn(`Tiles unavailable for ${node.id}; using original panorama.`, error);
@@ -62,7 +86,7 @@ async function prepareTiledPanoramas() {
   // A PSV viewer has one adapter. Original-only scenes are represented as a
   // base panorama with no tile URLs, preserving mixed tiled/fallback tours.
   for (const node of NODES) if (typeof node.panorama === "string") {
-    const original = node.panorama;
+    const original = runtimeAssetUrl(node.panorama);
     const width = node.panoData?.fullWidth || 2048;
     node.originalPanorama = original;
     node.panorama = { baseUrl: original, width, cols: 2, rows: 1, tileUrl: () => null };
@@ -636,7 +660,7 @@ tour.addEventListener("node-changed", () => {
  * محمّل محرر الأسهم — احذف هذه الكتلة وحدها لإزالة المحرر نهائيًا.
  * بدون ?edit=1 لا تُطلب حزمة المحرر ولا ملف CSS الخاص به.
  * ------------------------------------------------------------------------- */
-if (new URLSearchParams(location.search).get("edit") === "1") {
+if (!__BN8_VISITOR_ONLY__ && new URLSearchParams(location.search).get("edit") === "1") {
   import("./arrow-editor.js").then(({ initArrowEditor }) => {
     initArrowEditor({
       viewer,

@@ -11,6 +11,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderClientPage, renderHospitalityPage, renderIndex } from "./src/template.js";
+import { buildBeitNhar8 } from "./build-beit-nhar-8.js";
 
 const RENDERERS = { hospitality: renderHospitalityPage };
 
@@ -54,7 +55,15 @@ export async function build() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  build().catch((err) => {
+  // The official build first compiles Beit Nhar 8 source into public/, then runs
+  // the static build which copies public/ into dist/. Compilation is intentionally
+  // kept out of the exported build() below: dev.js calls build() from a watcher on
+  // public/, and writing bundle output there would retrigger it in a loop.
+  (async () => {
+    await buildBeitNhar8();
+    console.log("  ✓ Beit Nhar 8 source bundle");
+    await build();
+  })().catch((err) => {
     console.error(err);
     process.exit(1);
   });

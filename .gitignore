@@ -2,3 +2,5 @@ dist/
 node_modules/
 .DS_Store
 .local-data/
+public/images/beit-nhar-8/test/
+public/images/beit-nhar-8/thumbnails/IMG_20260621_184946_00_033.jpg

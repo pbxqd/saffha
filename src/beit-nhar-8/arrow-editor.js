@@ -1,3 +1,4 @@
+import qrcode from "qrcode-generator";
 import {
   analyzeTourConfiguration,
   cloneTourConfiguration,
@@ -5,6 +6,32 @@ import {
   TOUR_CONFIG_VERSION,
   validateTourConfiguration,
 } from "./tour-config.js";
+
+/* تمييز المضيف: loopback يسمح بكل شيء (بما فيه النشر). عنوان LAN خاص موثوق يسمح
+ * بواجهات المحرر غير المدمّرة فقط (حين يُفعّل الخادم BN8_LAN_EDITOR=1). النشر والحذف
+ * يبقيان على المضيف المحلي (loopback) دائمًا، ويفرضه الخادم بصرف النظر عن الواجهة. */
+const LOOPBACK_EDITOR_HOSTS = ["localhost", "127.0.0.1", "0.0.0.0", "::1"];
+const isLoopbackHostname = (hostname = location.hostname) => LOOPBACK_EDITOR_HOSTS.includes(hostname);
+const isPrivateLanHostname = (hostname = location.hostname) =>
+  /^(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/.test(hostname);
+const isLocalEditorHostname = (hostname = location.hostname) =>
+  isLoopbackHostname(hostname) || isPrivateLanHostname(hostname);
+
+function buildQrSvg(text) {
+  const qr = qrcode(0, "M");
+  qr.addData(text);
+  qr.make();
+  const count = qr.getModuleCount();
+  const margin = 4;
+  const size = count + margin * 2;
+  let cells = "";
+  for (let row = 0; row < count; row += 1) {
+    for (let col = 0; col < count; col += 1) {
+      if (qr.isDark(row, col)) cells += `<rect x="${col + margin}" y="${row + margin}" width="1" height="1"/>`;
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges" role="img" aria-label="رمز QR لفتح رابط محرر الشبكة المحلية"><rect width="${size}" height="${size}" fill="#ffffff"/><g fill="#000000">${cells}</g></svg>`;
+}
 
 /**
  * محرر الأسهم البصري — يُحمّل كسْرًا مستقلًا (lazy chunk) عند ?edit=1 فقط.
@@ -27,6 +54,8 @@ const SCENE_SETTINGS_KEY = "saffha:beit-nhar-8:scene-settings";
 const NADIR_SETTINGS_KEY = "saffha:beit-nhar-8:nadir-cover";
 const FILMSTRIP_SETTINGS_KEY = "saffha:beit-nhar-8:filmstrip";
 const DRAFT_CONFIG_KEY = "saffha:beit-nhar-8:draft-config-v1";
+const DRAFT_SNAPSHOTS_KEY = "saffha:beit-nhar-8:draft-snapshots-v1";
+const DRAFT_SNAPSHOT_LIMIT = 15;
 const EDITOR_ACCORDION_KEY = "saffha:beit-nhar-8:editor-accordion-v1";
 const EDITOR_TAB_KEY = "saffha:beit-nhar-8:editor-tab-v1";
 const EDITOR_WIDTH_KEY = "saffha:beit-nhar-8:editor-width-v1";
@@ -78,6 +107,16 @@ const HOTSPOT_VARIANTS = [
 
 const toDeg = (rad) => +((rad * 180) / Math.PI).toFixed(2);
 const norm360 = (d) => +(((d % 360) + 360) % 360).toFixed(2);
+const normaliseHotspotPosition = (yaw, pitch) => ({
+  yaw: +((((yaw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)).toFixed(6)),
+  pitch: +(Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitch)).toFixed(6)),
+});
+const hotspotPositionDegrees = (value, wrap = false) => {
+  const degrees = typeof value === "string" && value.includes("deg")
+    ? Number.parseFloat(value)
+    : toDeg(Number(value));
+  return wrap ? norm360(degrees) : degrees;
+};
 const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 })[char]);
@@ -86,23 +125,112 @@ const clampHotspotAngle = (value) => {
   return Number.isFinite(angle) ? Math.min(HOTSPOT_ANGLE_MAX, Math.max(0, angle)) : 0;
 };
 
+function isRecoverableDraft(draft) {
+  return !!draft && typeof draft === "object" && Array.isArray(draft.scenes) &&
+    draft.scenes.length > 0 && draft.scenes.every((scene) => scene && typeof scene.id === "string") &&
+    !!draft.tourSettings && typeof draft.tourSettings === "object";
+}
+
+/* يكتشف صيغة نسخة احتياطية مستوردة: مسودة خام (المفاتيح العليا مباشرة) أو
+ * صيغة مغلّفة (المسودة داخل حقل معروف). لا نطبّق أي شيء هنا — مجرد استخراج آمن. */
+function extractImportedDraft(parsed) {
+  if (isRecoverableDraft(parsed)) return { format: "raw", draft: parsed };
+  if (parsed && typeof parsed === "object") {
+    for (const key of ["config", "draft", "tour", "data"]) {
+      if (isRecoverableDraft(parsed[key])) return { format: "wrapped", draft: parsed[key] };
+    }
+  }
+  return { format: "unknown", draft: null };
+}
+
+/* يرفض المسارات غير الآمنة قبل الاستعادة: يجب أن تبدأ داخل جذر صور Beit Nhar 8،
+ * دون تجاوز المسار (..) أو فواصل ويندوز أو مسارات نظام مطلقة. */
+function unsafeImportedAssetPaths(draft) {
+  const bad = [];
+  const unsafe = (value, prefix) =>
+    typeof value !== "string" || value.includes("..") || value.includes("\\") || !value.startsWith(prefix);
+  for (const scene of Array.isArray(draft?.scenes) ? draft.scenes : []) {
+    const id = typeof scene?.id === "string" ? scene.id : "?";
+    if (unsafe(scene?.panorama, "/images/beit-nhar-8/")) bad.push(`${id}.panorama`);
+    if (unsafe(scene?.thumbnail, "/images/beit-nhar-8/")) bad.push(`${id}.thumbnail`);
+    if (scene?.tiles?.manifest != null && unsafe(scene.tiles.manifest, "/images/beit-nhar-8/tiles/")) {
+      bad.push(`${id}.tiles.manifest`);
+    }
+  }
+  return bad;
+}
+
 function loadDraftConfiguration() {
   try {
     const draft = JSON.parse(localStorage.getItem(DRAFT_CONFIG_KEY) || "null");
-    if (!draft) return null;
-    return validateTourConfiguration(draft).valid ? draft : null;
+    if (isRecoverableDraft(draft)) return draft;
+  } catch { /* جرّب اللقطات الاحتياطية أدناه. */ }
+  try {
+    const snapshots = JSON.parse(localStorage.getItem(DRAFT_SNAPSHOTS_KEY) || "[]");
+    if (!Array.isArray(snapshots)) return null;
+    for (let index = snapshots.length - 1; index >= 0; index -= 1) {
+      const draft = snapshots[index]?.draft ?? snapshots[index];
+      if (isRecoverableDraft(draft)) return draft;
+    }
+  } catch { /* لا توجد لقطة قابلة للاستعادة. */ }
+  return null;
+}
+
+async function loadServerDraftConfiguration() {
+  if (!isLocalEditorHostname(location.hostname)) return null;
+  try {
+    const response = await fetch("/__beit-nhar-8/draft", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!response.ok) return null;
+    const result = await response.json();
+    return isRecoverableDraft(result?.config) ? result.config : null;
   } catch {
     return null;
   }
 }
 
 function persistDraftConfiguration(config) {
+  const serialized = JSON.stringify(config);
   try {
-    localStorage.setItem(DRAFT_CONFIG_KEY, JSON.stringify(config));
+    const previousSerialized = localStorage.getItem(DRAFT_CONFIG_KEY);
+    localStorage.setItem(DRAFT_CONFIG_KEY, serialized);
+    try {
+      const stored = JSON.parse(localStorage.getItem(DRAFT_SNAPSHOTS_KEY) || "[]");
+      const snapshots = Array.isArray(stored) ? stored.filter((item) => isRecoverableDraft(item?.draft)) : [];
+      const appendSnapshot = (draftSerialized) => {
+        if (!draftSerialized) return;
+        try {
+          const draft = JSON.parse(draftSerialized);
+          if (!isRecoverableDraft(draft)) return;
+          if (JSON.stringify(snapshots.at(-1)?.draft) !== draftSerialized) {
+            snapshots.push({ timestamp: new Date().toISOString(), draft });
+          }
+        } catch { /* تجاهل القيمة التالفة واحتفظ باللقطات السليمة. */ }
+      };
+      appendSnapshot(previousSerialized);
+      appendSnapshot(serialized);
+      localStorage.setItem(DRAFT_SNAPSHOTS_KEY, JSON.stringify(snapshots.slice(-DRAFT_SNAPSHOT_LIMIT)));
+    } catch { /* نجاح المفتاح الأساسي يكفي لاعتبار الحفظ المحلي ناجحًا. */ }
     return true;
   } catch {
     return false;
   }
+}
+
+function viewerSafeLinks(model, nodeId) {
+  return cloneTourConfiguration(model.listLinks(nodeId).filter((link) =>
+    link && link.nodeId !== nodeId && model.getNode(link.nodeId) &&
+    link.position && link.position.yaw != null && link.position.pitch != null));
+}
+
+function viewerSafeNodes(model) {
+  return model.nodes.map((node) => ({
+    ...cloneTourConfiguration(node),
+    links: viewerSafeLinks(model, node.id),
+  }));
 }
 
 function applyDraftConfiguration(config, nodes, tourSettings) {
@@ -707,7 +835,7 @@ export function createTourModel(nodes, tourSettings, baseConfiguration) {
           return (
             `      {\n` +
             `        nodeId: "${l.nodeId}",\n` +
-            `        position: { yaw: "${l.position.yaw}", pitch: "${l.position.pitch}" },\n` +
+            `        position: { yaw: ${JSON.stringify(l.position.yaw)}, pitch: ${JSON.stringify(l.position.pitch)} },\n` +
             `        data: { ${dataLines.join(", ")} },\n` +
             `      },`
           );
@@ -984,6 +1112,7 @@ function createPanel({
   publishedConfig,
 }) {
   let selectedIndex = 0;
+  let selectedHotspotId = null;
   let hotspotVariant = "filled";
   let hotspotSize = 34;
   let ringOnGround = true;
@@ -1031,11 +1160,16 @@ function createPanel({
     <p class="ae-note ae-global-note" data-ae="note" role="status" aria-live="polite"></p>
     <div class="ae-body" id="ae-editor-body">
       <div class="ae-publish-box" data-section-start="publish">
+        <div class="ae-draft-safety-status" data-ae="draft-safety-status" data-state="saving" role="status">جارٍ حفظ المسودة…</div>
         <div class="ae-draft-state" data-ae="draft-state">جارٍ فحص المسودة…</div>
         <div class="ae-actions">
           <button type="button" data-ae="validate-tour">التحقق من الجولة</button>
+          <button type="button" data-ae="download-backup">تنزيل نسخة احتياطية</button>
+          <button type="button" data-ae="import-backup">استيراد نسخة احتياطية</button>
+          <input type="file" data-ae="import-file" accept="application/json,.json" hidden>
+          <button type="button" data-ae="open-network">فتح على جهاز آخر</button>
           <button type="button" class="ae-publish-button" data-ae="publish">نشر التغييرات</button>
-          <button type="button" data-ae="restore-published">استعادة النسخة المنشورة</button>
+          <button type="button" class="ae-button--danger" data-ae="restore-published">استعادة النسخة المنشورة</button>
         </div>
         <p class="ae-hint" data-ae="publish-help"></p>
         <p class="ae-publish-status" data-ae="publish-status" role="status"></p>
@@ -1091,7 +1225,7 @@ function createPanel({
       <div class="ae-actions ae-hotspot-actions">
         <button type="button" data-ae="add-hotspot">إضافة</button>
         <button type="button" data-ae="duplicate-hotspot">تكرار</button>
-        <button type="button" data-ae="delete-hotspot">حذف</button>
+        <button type="button" class="ae-button--danger" data-ae="delete-hotspot">حذف</button>
         <button type="button" data-ae="center-btn">وضع النقطة في الوسط</button>
         <button type="button" data-ae="goto">الانتقال إلى الوجهة</button>
       </div>
@@ -1225,7 +1359,7 @@ function createPanel({
           <div><dt>عدد البلاطات</dt><dd data-ae="tile-count">—</dd></div>
         </dl>
         <div class="ae-actions"><button type="button" data-ae="tile-generate">إنشاء Tiles</button></div>
-        <details class="ae-tile-secondary"><summary>تفاصيل وإجراءات إضافية</summary><pre data-ae="tile-info">—</pre><div class="ae-actions"><button type="button" data-ae="tile-refresh">فحص Tiles</button><button type="button" data-ae="tile-delete">حذف Tiles المنشأة</button></div></details>
+        <details class="ae-tile-secondary"><summary>تفاصيل وإجراءات إضافية</summary><pre data-ae="tile-info">—</pre><div class="ae-actions"><button type="button" data-ae="tile-refresh">فحص Tiles</button><button type="button" class="ae-button--danger" data-ae="tile-delete">حذف Tiles المنشأة</button></div></details>
         <div class="ae-actions ae-assets-bulk"><button type="button" data-ae="tile-generate-all">إنشاء Tiles لجميع المشاهد</button></div>
       </div>
 
@@ -1243,6 +1377,7 @@ function createPanel({
           <button type="button" data-ae="image-upload-compact">إضافة صور</button>
           <button type="button" data-ae="image-refresh-compact">فحص الصور</button>
           <button type="button" data-ae="open-image-workspace">فتح مكتبة الصور</button>
+          <button type="button" data-ae="open-image-approval">اعتماد صور الإنتاج</button>
         </div>
       </div>
 
@@ -1385,6 +1520,33 @@ function createPanel({
         <p class="ae-library-empty" data-ae="image-library-empty" hidden>لا توجد صور مطابقة للبحث والتصفية.</p>
         <div class="ae-image-library" data-ae="image-library-results" role="list" aria-label="نتائج مكتبة الصور"></div>
       </div>
+    </section>
+    <section class="ae-workspace" data-workspace="import" role="dialog" aria-modal="true" aria-labelledby="ae-import-workspace-title" tabindex="-1" hidden>
+      <header><div><h2 id="ae-import-workspace-title">استيراد نسخة احتياطية</h2><p>عاين النسخة الاحتياطية قبل استعادتها. لن تتغيّر المسودة الحالية إلا بعد التأكيد.</p></div><button type="button" data-workspace-close aria-label="إغلاق نافذة الاستيراد">إغلاق</button></header>
+      <div class="ae-import-preview" data-ae="import-preview" role="region" aria-label="معاينة النسخة الاحتياطية"></div>
+      <div class="ae-actions ae-import-actions">
+        <button type="button" class="ae-publish-button" data-ae="import-restore" disabled>استعادة النسخة</button>
+        <button type="button" data-ae="import-cancel">إلغاء</button>
+      </div>
+    </section>
+    <section class="ae-workspace" data-workspace="image-approval" role="dialog" aria-modal="true" aria-labelledby="ae-image-approval-title" tabindex="-1" hidden>
+      <header><div><h2 id="ae-image-approval-title">اعتماد صور الإنتاج</h2><p>راجع كل مسار واسم وبصمة قبل نسخ أي ملف أو تعديل المسودة.</p></div><button type="button" data-workspace-close aria-label="إغلاق اعتماد صور الإنتاج">إغلاق</button></header>
+      <div class="ae-approval-preview" data-ae="image-approval-preview" role="region" aria-label="معاينة اعتماد صور الإنتاج"></div>
+      <label class="ae-check ae-approval-confirm"><input type="checkbox" data-ae="image-approval-check"><span data-ae="image-approval-confirmation"></span></label>
+      <div class="ae-actions ae-import-actions">
+        <button type="button" class="ae-publish-button" data-ae="image-approval-apply" disabled>اعتماد ونسخ الصور</button>
+        <button type="button" data-ae="image-approval-cancel">إلغاء</button>
+      </div>
+      <p class="ae-image-status" data-ae="image-approval-status" role="status"></p>
+    </section>
+    <section class="ae-workspace" data-workspace="network" role="dialog" aria-modal="true" aria-labelledby="ae-network-workspace-title" tabindex="-1" hidden>
+      <header><div><h2 id="ae-network-workspace-title">فتح على جهاز آخر</h2><p>افتح المحرر من جهاز آخر على الشبكة المحلية نفسها فقط.</p></div><button type="button" data-workspace-close aria-label="إغلاق نافذة الشبكة">إغلاق</button></header>
+      <div class="ae-import-preview ae-network-body" data-ae="network-body" role="region" aria-label="معلومات وصول الشبكة المحلية"></div>
+      <div class="ae-actions ae-import-actions">
+        <button type="button" data-ae="network-copy" disabled>نسخ الرابط</button>
+        <button type="button" data-ae="network-refresh">تحديث معلومات الشبكة</button>
+        <button type="button" data-ae="network-close">إغلاق</button>
+      </div>
     </section>`;
   document.body.appendChild(workspaceLayer);
 
@@ -1441,7 +1603,19 @@ function createPanel({
     out: $("out"),
     note: $("note"),
     draftState: $("draft-state"),
+    draftSafetyStatus: $("draft-safety-status"),
     validateTour: $("validate-tour"),
+    downloadBackup: $("download-backup"),
+    importBackup: $("import-backup"),
+    importFile: $("import-file"),
+    importPreview: $("import-preview"),
+    importRestore: $("import-restore"),
+    importCancel: $("import-cancel"),
+    openNetwork: $("open-network"),
+    networkBody: $("network-body"),
+    networkCopy: $("network-copy"),
+    networkRefresh: $("network-refresh"),
+    networkClose: $("network-close"),
     validationSummary: $("validation-summary"),
     validationResults: $("validation-results"),
     connectivityPanels: $("connectivity-panels"),
@@ -1541,6 +1715,13 @@ function createPanel({
     imageUploadCompact: $("image-upload-compact"),
     imageRefreshCompact: $("image-refresh-compact"),
     openImageWorkspace: $("open-image-workspace"),
+    openImageApproval: $("open-image-approval"),
+    imageApprovalPreview: $("image-approval-preview"),
+    imageApprovalCheck: $("image-approval-check"),
+    imageApprovalConfirmation: $("image-approval-confirmation"),
+    imageApprovalApply: $("image-approval-apply"),
+    imageApprovalCancel: $("image-approval-cancel"),
+    imageApprovalStatus: $("image-approval-status"),
     deleteHotspot: $("delete-hotspot"),
     duplicateHotspot: $("duplicate-hotspot"),
     orientationControls: $("orientation-controls"),
@@ -1638,8 +1819,10 @@ function createPanel({
     if (name === "relationship") {
       renderTourAnalysis();
       applyRelationshipMapZoom();
-    } else {
+    } else if (name === "images") {
       renderImageManager();
+    } else if (name === "network") {
+      renderNetworkInfo();
     }
     requestAnimationFrame(() => workspacePanel(name)?.focus());
   };
@@ -1813,12 +1996,47 @@ function createPanel({
   setEditorCollapsed(editorCollapsed, { persist: false });
 
   const currentNodeId = () => tour.getCurrentNode()?.id ?? model.nodes[0]?.id ?? null;
-  const localPublishingAvailable = ["localhost", "127.0.0.1", "0.0.0.0", "::1"]
-    .includes(location.hostname);
-  els.publish.disabled = !localPublishingAvailable;
-  els.publishHelp.textContent = localPublishingAvailable
+  const normaliseHotspotIndex = (value) => {
+    if (value === "" || value == null) return -1;
+    const index = Number(value);
+    return Number.isInteger(index) && index >= 0 ? index : -1;
+  };
+  const selectHotspot = (index, nodeId = currentNodeId()) => {
+    const resolvedIndex = normaliseHotspotIndex(index);
+    const link = model.listLinks(nodeId)[resolvedIndex];
+    selectedIndex = link ? resolvedIndex : -1;
+    selectedHotspotId = link?.data?.hotspotId || null;
+    return link || null;
+  };
+  const reconcileHotspotSelection = (nodeId = currentNodeId()) => {
+    const links = model.listLinks(nodeId);
+    if (selectedHotspotId) {
+      const stableIndex = links.findIndex((link) => link.data?.hotspotId === selectedHotspotId);
+      if (stableIndex >= 0) {
+        selectedIndex = stableIndex;
+        return;
+      }
+      selectedIndex = -1;
+      selectedHotspotId = null;
+      return;
+    }
+    if (selectedIndex >= 0 && selectedIndex < links.length) {
+      selectedHotspotId = links[selectedIndex]?.data?.hotspotId || null;
+    } else {
+      selectedIndex = -1;
+    }
+  };
+  // واجهات المحرر غير المدمّرة (المسودة/الصور/البلاطات) تعمل على loopback أو LAN موثوق؛
+  // النشر والحذف يبقيان على المضيف المحلي (loopback) فقط، ويفرضه الخادم أيضًا.
+  const localPublishingAvailable = isLocalEditorHostname(location.hostname);
+  const publishAllowed = isLoopbackHostname(location.hostname);
+  els.publish.disabled = !publishAllowed;
+  els.publishHelp.textContent = publishAllowed
     ? "النشر المحلي يحدّث ملف الإعداد القابل للنشر ثم يعيد بناء الموقع."
-    : "النشر معطّل على الموقع المنشور. افتح المحرر عبر npm run dev لنشر التغييرات.";
+    : localPublishingAvailable
+      ? "النشر يتم من الجهاز المضيف (localhost) فقط، وليس عبر رابط الشبكة المحلية."
+      : "النشر معطّل على الموقع المنشور. افتح المحرر عبر npm run dev لنشر التغييرات.";
+  els.restorePublished.disabled = !publishAllowed;
 
   /* حالة التقاط اتجاه الوصول:
    * { sourceNodeId, linkIndex, targetNodeId } أثناء وجود المستخدم في المشهد الهدف. */
@@ -1826,6 +2044,8 @@ function createPanel({
   let deletePending = null;
   let colorPicking = null;
   let hotspotSceneDrag = null;
+  let hotspotAutoPanFrame = 0;
+  let hotspotAutoPanTime = 0;
   let selectedNodeId = currentNodeId();
   let pendingHotspotSelection = null;
   let suppressViewerClickUntil = 0;
@@ -1837,7 +2057,12 @@ function createPanel({
   let deferredHotspotPersistTimer = null;
   let draftSaveSequence = 0;
   let lastQueuedDraft = "";
+  let lastServerDraft = "";
   let failedDraft = null;
+  let localDraftSaved = false;
+  let serverDraftSaved = false;
+  let draftHasDurableCopy = false;
+  let draftValidationValid = true;
   const history = [];
   let historyIndex = -1;
   let historyRestoring = false;
@@ -1893,6 +2118,7 @@ function createPanel({
       config: cloneTourConfiguration(config),
       sceneId: currentNodeId(),
       selectedIndex,
+      selectedHotspotId,
       view: { yaw: position.yaw, pitch: position.pitch, zoom: viewer.getZoomLevel() },
     };
   }
@@ -2027,16 +2253,87 @@ function createPanel({
   function renderRelationshipMap(analysis) {
     if (!analysis || activeWorkspace !== "relationship") return;
     countRenderDomain("relationshipMap");
+    const filmstrip = model.getFilmstripSettings();
+    const numbering = model.getSceneNumbering();
+    const visibleOrder = filmstrip.order.filter((id) => !filmstrip.hidden.includes(id));
+    const numberingLanguage = numbering.language === "auto"
+      ? (document.documentElement.lang?.startsWith("ar") ? "ar" : "en")
+      : numbering.language;
+    const truncateText = (value, maxLength) => value.length > maxLength
+      ? `${value.slice(0, Math.max(1, maxLength - 1))}…`
+      : value;
+    const sceneDisplay = (scene) => {
+      const visibleIndex = visibleOrder.indexOf(scene.id);
+      if (!numbering.enabled || visibleIndex < 0) return { primary: scene.name, secondary: "" };
+      const number = visibleIndex + 1;
+      const primary = numbering.prefixMode === "scene"
+        ? `${numberingLanguage === "ar" ? "مشهد" : "Scene"} ${number}`
+        : String(number);
+      return { primary, secondary: scene.name };
+    };
+    const sceneThumbnail = (scene) => {
+      const generated = managedImages.find((image) => image.url === scene.panorama && image.valid && image.hasThumbnail)?.thumbnail || "";
+      return { primary: scene.thumbnail || generated, fallback: scene.thumbnail && generated !== scene.thumbnail ? generated : "" };
+    };
     const relationshipSignature = JSON.stringify({
       scenes: model.nodes.map(({ id, name }) => ({ id, name })),
       edges: analysis.connectivity.edges,
       unreachable: analysis.connectivity.unreachable,
       deadEnds: analysis.connectivity.deadEnds,
     });
+    const unreachable = new Set(analysis.connectivity.unreachable);
+    const deadEnds = new Set(analysis.connectivity.deadEnds);
+    const current = currentNodeId();
+    const sceneStates = (sceneId) => [
+      sceneId === analysis.connectivity.startSceneId ? "البداية" : "",
+      sceneId === current ? "الحالي" : "",
+      unreachable.has(sceneId) ? "غير قابل للوصول" : "",
+      deadEnds.has(sceneId) ? "نهاية مسار" : "",
+    ].filter(Boolean);
+    const statusBadges = (states) => {
+      const widths = { "البداية": 46, "الحالي": 42, "غير قابل للوصول": 92, "نهاية مسار": 68 };
+      const rows = [[]];
+      let rowWidth = 0;
+      for (const state of states) {
+        const width = widths[state] || 56;
+        if (rowWidth && rowWidth + 5 + width > 162) { rows.push([]); rowWidth = 0; }
+        rows.at(-1).push({ state, width });
+        rowWidth += (rowWidth ? 5 : 0) + width;
+      }
+      return rows.slice(0, 2).map((row, rowIndex) => {
+        const total = row.reduce((sum, badge) => sum + badge.width, 0) + Math.max(0, row.length - 1) * 5;
+        let x = (180 - total) / 2;
+        return row.map(({ state, width }) => {
+          const markup = `<g class="ae-map-badge" data-state="${escapeHtml(state)}"><rect x="${x}" y="${126 + rowIndex * 20}" width="${width}" height="16" rx="8"></rect><text x="${x + width / 2}" y="${138 + rowIndex * 20}" text-anchor="middle">${escapeHtml(state)}</text></g>`;
+          x += width + 5;
+          return markup;
+        }).join("");
+      }).join("");
+    };
     if (relationshipSignature === renderedRelationshipSignature && els.relationshipMap.querySelector("svg")) {
       for (const node of els.relationshipMap.querySelectorAll("[data-map-scene]")) {
-        node.classList.toggle("is-current", node.dataset.mapScene === currentNodeId());
-        node.classList.toggle("is-selected", node.dataset.mapScene === currentNodeId());
+        const scene = model.getNode(node.dataset.mapScene);
+        const states = sceneStates(node.dataset.mapScene);
+        const stateText = states.join(" · ") || "مشهد";
+        const display = sceneDisplay(scene);
+        const thumbnail = sceneThumbnail(scene);
+        node.classList.toggle("is-current", node.dataset.mapScene === current);
+        node.classList.toggle("is-selected", node.dataset.mapScene === current);
+        node.querySelector(".ae-map-label").textContent = truncateText(display.primary, 24);
+        node.querySelector(".ae-map-scene-name").textContent = truncateText(display.secondary, 28);
+        node.querySelector(".ae-map-badges").innerHTML = statusBadges(states);
+        const image = node.querySelector(".ae-map-thumbnail");
+        image.setAttribute("href", thumbnail.primary || "");
+        image.dataset.fallback = thumbnail.fallback;
+        image.dataset.fallbackTried = "";
+        image.hidden = !thumbnail.primary;
+        node.setAttribute("aria-label", `افتح ${scene?.name || node.dataset.mapScene}، ${stateText}`);
+      }
+      for (const edge of els.relationshipMap.querySelectorAll("[data-map-source]")) {
+        const selected = edge.dataset.mapSource === current && Number(edge.dataset.mapHotspot) === selectedIndex;
+        edge.nextElementSibling?.classList.toggle("is-selected", selected);
+        const stateLabel = `${selected ? "، الرابط المحدد" : ""}${edge.dataset.mapBroken === "true" ? "، رابط مكسور" : ""}`;
+        edge.setAttribute("aria-label", `${edge.dataset.mapSource} إلى ${edge.dataset.mapTarget || "وجهة مفقودة"}${stateLabel}`);
       }
       return;
     }
@@ -2044,8 +2341,8 @@ function createPanel({
     const previousTop = els.relationshipMap.scrollTop;
     const scenes = model.nodes;
     const columns = Math.max(1, Math.ceil(Math.sqrt(scenes.length)));
-    const cellWidth = 190;
-    const cellHeight = 120;
+    const cellWidth = 230;
+    const cellHeight = 220;
     const width = Math.max(440, columns * cellWidth + 60);
     const rows = Math.ceil(scenes.length / columns);
     const height = Math.max(250, rows * cellHeight + 70);
@@ -2053,22 +2350,23 @@ function createPanel({
       x: 40 + (index % columns) * cellWidth,
       y: 35 + Math.floor(index / columns) * cellHeight,
     }]));
-    const unreachable = new Set(analysis.connectivity.unreachable);
-    const deadEnds = new Set(analysis.connectivity.deadEnds);
-    const current = currentNodeId();
     const edges = analysis.connectivity.edges.map((edge) => {
       const source = positions.get(edge.sourceId);
       const target = positions.get(edge.targetId);
       if (!source) return "";
-      const x1 = source.x + 70, y1 = source.y + 28;
-      const x2 = target ? target.x + 70 : source.x + 145;
-      const y2 = target ? target.y + 28 : source.y - 15;
+      const x1 = source.x + 90, y1 = source.y + 92;
+      const x2 = target ? target.x + 90 : source.x + 185;
+      const y2 = target ? target.y + 92 : source.y - 15;
       const midX = (x1 + x2) / 2;
       const midY = (y1 + y2) / 2 - 24;
-      return `<path class="ae-map-edge${edge.broken ? " is-broken" : ""}" d="M ${x1} ${y1} Q ${midX} ${midY} ${x2} ${y2}"
-        fill="none" marker-end="url(#ae-map-arrow)" tabindex="0" role="button"
-        aria-label="${escapeHtml(edge.sourceId)} إلى ${escapeHtml(edge.targetId || "وجهة مفقودة")}" data-map-source="${escapeHtml(edge.sourceId)}" data-map-hotspot="${edge.hotspotIndex}">
-        <title>${escapeHtml(edge.sourceId)} → ${escapeHtml(edge.targetId || "مفقود")}</title></path>`;
+      const selected = edge.sourceId === current && edge.hotspotIndex === selectedIndex;
+      const stateLabel = `${selected ? "، الرابط المحدد" : ""}${edge.broken ? "، رابط مكسور" : ""}`;
+      const path = `M ${x1} ${y1} Q ${midX} ${midY} ${x2} ${y2}`;
+      return `<path class="ae-map-edge-hit" d="${path}" tabindex="0" role="button"
+        aria-label="${escapeHtml(edge.sourceId)} إلى ${escapeHtml(edge.targetId || "وجهة مفقودة")}${stateLabel}" data-map-source="${escapeHtml(edge.sourceId)}" data-map-target="${escapeHtml(edge.targetId || "")}" data-map-broken="${edge.broken}" data-map-hotspot="${edge.hotspotIndex}">
+        <title>${escapeHtml(edge.sourceId)} → ${escapeHtml(edge.targetId || "مفقود")}${stateLabel}</title></path>
+        <path class="ae-map-edge${selected ? " is-selected" : ""}${edge.broken ? " is-broken" : ""}" d="${path}" fill="none"
+          marker-end="url(#${edge.broken ? "ae-map-arrow-broken" : "ae-map-arrow"})" aria-hidden="true"></path>`;
     }).join("");
     const nodesMarkup = scenes.map((scene) => {
       const p = positions.get(scene.id);
@@ -2079,14 +2377,24 @@ function createPanel({
         unreachable.has(scene.id) ? "is-unreachable" : "",
         deadEnds.has(scene.id) ? "is-dead-end" : "",
       ].filter(Boolean).join(" ");
-      return `<g class="${classes}" data-map-scene="${escapeHtml(scene.id)}" transform="translate(${p.x} ${p.y})" tabindex="0" role="button" aria-label="افتح ${escapeHtml(scene.name)}">
-        <rect width="140" height="56" rx="10"></rect>
-        <text x="70" y="23" text-anchor="middle">${escapeHtml(scene.name.slice(0, 22))}</text>
-        <text class="ae-map-id" x="70" y="42" text-anchor="middle">${escapeHtml(scene.id)}</text>
+      const states = sceneStates(scene.id);
+      const stateText = states.join(" · ") || "مشهد";
+      const display = sceneDisplay(scene);
+      const thumbnail = sceneThumbnail(scene);
+      return `<g class="${classes}" data-map-scene="${escapeHtml(scene.id)}" transform="translate(${p.x} ${p.y})" tabindex="0" role="button" aria-label="افتح ${escapeHtml(scene.name)}، ${escapeHtml(stateText)}">
+        <title>${escapeHtml(scene.name)} (${escapeHtml(scene.id)}) — ${escapeHtml(stateText)}</title>
+        <rect class="ae-map-card" width="180" height="184" rx="12"></rect>
+        <text class="ae-map-label" x="90" y="19" text-anchor="middle">${escapeHtml(truncateText(display.primary, 24))}</text>
+        <text class="ae-map-scene-name" x="90" y="33" text-anchor="middle">${escapeHtml(truncateText(display.secondary, 28))}</text>
+        <rect class="ae-map-thumbnail-placeholder" x="10" y="40" width="160" height="78" rx="7"></rect>
+        <text class="ae-map-thumbnail-empty" x="90" y="83" text-anchor="middle">لا توجد صورة مصغرة</text>
+        <image class="ae-map-thumbnail" href="${escapeHtml(thumbnail.primary || "")}" data-fallback="${escapeHtml(thumbnail.fallback)}" x="10" y="40" width="160" height="78" preserveAspectRatio="xMidYMid slice"${thumbnail.primary ? "" : " hidden"}></image>
+        <g class="ae-map-badges">${statusBadges(states)}</g>
+        <text class="ae-map-id" x="90" y="176" text-anchor="middle">${escapeHtml(truncateText(scene.id, 28))}</text>
       </g>`;
     }).join("");
     els.relationshipMap.innerHTML = `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" aria-label="${scenes.length} مشاهد و${analysis.connectivity.edges.length} روابط">
-      <defs><marker id="ae-map-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"></path></marker></defs>
+      <defs><marker id="ae-map-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"></path></marker><marker id="ae-map-arrow-broken" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"></path></marker></defs>
       ${edges}${nodesMarkup}</svg>`;
     renderedRelationshipSignature = relationshipSignature;
     applyRelationshipMapZoom();
@@ -2113,6 +2421,7 @@ function createPanel({
       thumbnails: managedThumbnailUrls,
     });
     if (currentAnalysis && analysisSignature === currentAnalysisSignature) {
+      els.publish.disabled = !publishAllowed || !currentAnalysis.valid;
       renderRelationshipMap(currentAnalysis);
       return currentAnalysis;
     }
@@ -2121,6 +2430,7 @@ function createPanel({
       assets: managedImages,
       thumbnailUrls: managedThumbnailUrls,
     });
+    els.publish.disabled = !publishAllowed || !currentAnalysis.valid;
     const { summary, connectivity, results } = currentAnalysis;
     els.railValidation.hidden = summary.errorCount === 0;
     els.railValidation.textContent = String(summary.errorCount);
@@ -2168,7 +2478,7 @@ function createPanel({
     if (section) accordion.revealRequired(section);
     if (section && tab !== "edit") requestAnimationFrame(() => accordion.sections.get(section)?.button.focus());
     if (!model.getNode(sceneId)) return;
-    selectedIndex = hotspotIndex != null && model.listLinks(sceneId)[hotspotIndex] ? hotspotIndex : -1;
+    selectHotspot(hotspotIndex != null ? hotspotIndex : -1, sceneId);
     if (currentNodeId() === sceneId) {
       render();
     } else {
@@ -2179,16 +2489,56 @@ function createPanel({
 
   function setSaveStatus(state, message) {
     els.saveStatus.dataset.state = state;
-    els.saveStatus.textContent = state === "failed" ? "فشل الحفظ" : message;
-    els.saveStatus.title = state === "failed" ? message : "";
+    els.saveStatus.textContent = message;
+    els.saveStatus.title = message;
     els.railSave.dataset.state = state;
     els.railSave.title = state === "failed" ? message : els.saveStatus.textContent;
     els.railSave.setAttribute("aria-label", els.railSave.title);
-    els.saveRetry.hidden = state !== "failed";
+    els.saveRetry.hidden = !["failed", "local"].includes(state);
+  }
+
+  function updateDraftSafetyStatus() {
+    if (serverDraftSaved) {
+      const message = draftValidationValid
+        ? "تم حفظ المسودة"
+        : "تم حفظ المسودة — توجد أخطاء تمنع النشر فقط";
+      els.draftSafetyStatus.dataset.state = "saved";
+      els.draftSafetyStatus.textContent = message;
+      setSaveStatus("saved", "تم حفظ المسودة");
+      draftHasDurableCopy = true;
+      return;
+    }
+    if (localDraftSaved) {
+      const message = failedDraft
+        ? "تم حفظ المسودة محليًا — تعذر الحفظ على الخادم"
+        : "المسودة محفوظة محليًا — جارٍ الحفظ على الخادم";
+      els.draftSafetyStatus.dataset.state = failedDraft ? "local" : "saving";
+      els.draftSafetyStatus.textContent = message;
+      setSaveStatus(failedDraft ? "local" : "saving", failedDraft ? "المسودة محفوظة محليًا" : "جارٍ الحفظ على الخادم…");
+      draftHasDurableCopy = true;
+      return;
+    }
+    if (failedDraft) {
+      els.draftSafetyStatus.dataset.state = "failed";
+      els.draftSafetyStatus.textContent = "تعذر حفظ المسودة — لا تغلق الصفحة";
+      setSaveStatus("failed", "تعذر حفظ المسودة");
+      draftHasDurableCopy = false;
+      return;
+    }
+    els.draftSafetyStatus.dataset.state = "saving";
+    els.draftSafetyStatus.textContent = "جارٍ حفظ المسودة…";
+    setSaveStatus("saving", "جارٍ حفظ المسودة…");
+  }
+
+  function confirmRiskyAction(message) {
+    return confirm(draftHasDurableCopy
+      ? message
+      : `توجد تغييرات لم تُحفظ في أي نسخة بعد. لا تتابع إلا إذا كنت مستعدًا لفقدها.\n\n${message}`);
   }
 
   async function saveDraftToServer(draft, serialized, sequence) {
-    setSaveStatus("saving", "جارٍ الحفظ…");
+    serverDraftSaved = false;
+    updateDraftSafetyStatus();
     try {
       const response = await fetch("/__beit-nhar-8/draft", {
         method: "POST",
@@ -2199,23 +2549,39 @@ function createPanel({
       if (!response.ok || !result?.ok) throw new Error(result?.error || `HTTP ${response.status}`);
       if (sequence !== draftSaveSequence) return;
       failedDraft = null;
-      setSaveStatus("saved", "تم الحفظ");
+      serverDraftSaved = true;
+      lastServerDraft = serialized;
+      updateDraftSafetyStatus();
     } catch (error) {
       if (sequence !== draftSaveSequence) return;
       failedDraft = { draft, serialized };
-      setSaveStatus("failed", `فشل الحفظ: ${error.message}`);
+      serverDraftSaved = false;
+      updateDraftSafetyStatus();
     }
   }
 
   function scheduleDraftSave(draft) {
     const serialized = JSON.stringify(draft);
-    if (serialized === lastQueuedDraft && !failedDraft) return;
+    if (serialized === lastServerDraft && !failedDraft) {
+      serverDraftSaved = true;
+      updateDraftSafetyStatus();
+      return;
+    }
+    if (serialized === lastQueuedDraft && !failedDraft) {
+      updateDraftSafetyStatus();
+      return;
+    }
     lastQueuedDraft = serialized;
     failedDraft = null;
+    serverDraftSaved = false;
     const sequence = ++draftSaveSequence;
     clearTimeout(draftSaveTimer);
-    setSaveStatus("unsaved", "تغييرات غير محفوظة");
-    if (!localPublishingAvailable) return;
+    updateDraftSafetyStatus();
+    if (!localPublishingAvailable) {
+      failedDraft = { draft, serialized };
+      updateDraftSafetyStatus();
+      return;
+    }
     draftSaveTimer = setTimeout(() => saveDraftToServer(draft, serialized, sequence), 300);
   }
 
@@ -2223,22 +2589,17 @@ function createPanel({
     const draft = model.toConfiguration();
     observeHistory(draft);
     const validation = validateTourConfiguration(draft);
-    const saved = persistDraftConfiguration(draft);
-    if (validation.valid && saved) {
-      scheduleDraftSave(draft);
-    } else {
-      clearTimeout(draftSaveTimer);
-      draftSaveSequence += 1;
-      setSaveStatus("failed", validation.valid ? "فشل حفظ المسودة محليًا" : "تغييرات غير صالحة غير محفوظة");
-    }
+    draftValidationValid = validation.valid;
+    localDraftSaved = persistDraftConfiguration(draft);
+    serverDraftSaved = false;
+    failedDraft = null;
+    draftHasDurableCopy = localDraftSaved;
+    updateDraftSafetyStatus();
+    scheduleDraftSave(draft);
     const dirty = JSON.stringify(draft) !== JSON.stringify(lastPublishedConfiguration);
     els.draftState.textContent = validation.valid
-      ? dirty
-        ? saved
-          ? "● مسودة محفوظة — توجد تغييرات غير منشورة"
-          : "● تغييرات غير منشورة — تعذّر حفظ المسودة محليًا"
-        : "✓ المسودة مطابقة لآخر نسخة منشورة"
-      : `⚠ المسودة غير صالحة للنشر (${validation.errors.length})`;
+      ? dirty ? "توجد تغييرات غير منشورة" : "المسودة مطابقة لآخر نسخة منشورة"
+      : `غير صالحة للنشر (${validation.errors.length}) — الحفظ مستمر`;
     els.draftState.title = validation.valid ? "" : validation.errors.join("\n");
     els.draftState.dataset.state = validation.valid ? (dirty ? "dirty" : "published") : "invalid";
     previewBadge.textContent = dirty
@@ -2248,6 +2609,11 @@ function createPanel({
   }
 
   function scheduleDraftState(delay = 180) {
+    draftHasDurableCopy = false;
+    serverDraftSaved = false;
+    els.draftSafetyStatus.dataset.state = "saving";
+    els.draftSafetyStatus.textContent = "جارٍ حفظ المسودة…";
+    setSaveStatus("unsaved", "تغييرات غير محفوظة");
     clearTimeout(deferredDraftTimer);
     deferredDraftTimer = setTimeout(() => {
       deferredDraftTimer = null;
@@ -2293,12 +2659,13 @@ function createPanel({
     persistFilmstripSettings(model.nodes, { filmstrip: model.getFilmstripSettings() });
     const sceneId = model.getNode(entry.sceneId) ? entry.sceneId : model.nodes[0]?.id;
     const links = model.listLinks(sceneId);
-    selectedIndex = entry.selectedIndex >= 0 && entry.selectedIndex < links.length
-      ? entry.selectedIndex
-      : -1;
+    const restoredIndex = entry.selectedHotspotId
+      ? links.findIndex((link) => link.data?.hotspotId === entry.selectedHotspotId)
+      : entry.selectedIndex;
+    selectHotspot(restoredIndex >= 0 && restoredIndex < links.length ? restoredIndex : -1, sceneId);
     selectedNodeId = sceneId;
     pendingHotspotSelection = null;
-    tour.setNodes(model.nodes, sceneId);
+    tour.setNodes(viewerSafeNodes(model), sceneId);
     sceneFilmstrip.update({ immediate: true, refreshThumbnails: true });
     historyIndex = index;
     updateHistoryButtons();
@@ -2391,8 +2758,7 @@ function createPanel({
     countRenderDomain("full");
     const nodeId = currentNodeId();
     const links = nodeId ? model.listLinks(nodeId) : [];
-
-    if (selectedIndex >= links.length) selectedIndex = -1;
+    reconcileHotspotSelection(nodeId);
 
     els.node.textContent = nodeId ?? "—";
     scheduleTechnicalOutput();
@@ -2425,8 +2791,8 @@ function createPanel({
     const styleLabel = HOTSPOT_VARIANTS.find(({ id }) => id === appearance.style)?.label || appearance.style;
     const hotspotLabel = selectedLink?.data?.hotspotLabel || targetNode?.name || selectedLink?.nodeId || "—";
     const hotspotId = selectedLink?.data?.hotspotId || "—";
-    const yaw = selectedLink?.position?.yaw ?? "—";
-    const pitch = selectedLink?.position?.pitch ?? "—";
+    const yaw = selectedLink ? `${hotspotPositionDegrees(selectedLink.position?.yaw, true)}°` : "—";
+    const pitch = selectedLink ? `${hotspotPositionDegrees(selectedLink.position?.pitch)}°` : "—";
     if (hasSelection) {
       const summaryValues = [
         [els.summaryLabel, hotspotLabel],
@@ -2558,8 +2924,8 @@ function createPanel({
     const tileStatusLabels = { processing: "قيد المعالجة", ready: "جاهزة", missing: "مفقودة", outdated: "قديمة", incomplete: "غير مكتملة", "original-invalid": "الصورة الأصلية غير صالحة", "original-missing": "الصورة الأصلية مفقودة", failed: "فشل المعالجة" };
     const tileManifest = tileState?.manifest;
     const sourceImage = managedImages.find((image) => image.url === sourceNode?.panorama);
-    const sourceWidth = tileManifest?.sourceWidth || sourceImage?.width;
-    const sourceHeight = tileManifest?.sourceHeight || sourceImage?.height;
+    const sourceWidth = tileState?.sourceWidth || sourceImage?.width || tileManifest?.sourceWidth;
+    const sourceHeight = tileState?.sourceHeight || sourceImage?.height || tileManifest?.sourceHeight;
     const highestLevel = tileManifest?.levels?.reduce((highest, level) => !highest || level.width * level.height > highest.width * highest.height ? level : highest, null);
     const tileCount = tileManifest?.levels?.reduce((sum, level) => sum + (Number(level.columns) || 0) * (Number(level.rows) || 0), 0);
     const tileNeedsAction = ["failed", "original-invalid", "original-missing"].includes(tileState?.status) || tileProcessing;
@@ -2576,7 +2942,7 @@ function createPanel({
     els.tileGenerate.textContent = tileProcessing ? "قيد المعالجة…" : tileStatusKey === "failed" ? "إعادة المحاولة" : ["original-invalid", "original-missing"].includes(tileStatusKey) ? "فحص Tiles" : ["ready", "outdated", "incomplete"].includes(tileStatusKey) ? "إعادة إنشاء Tiles" : "إنشاء Tiles";
     els.tileGenerate.disabled = tileProcessing || bulkTiles || !localPublishingAvailable || !sourceNode;
     els.tileRefresh.disabled = tileProcessing || bulkTiles || !localPublishingAvailable;
-    els.tileDelete.disabled = tileProcessing || bulkTiles || !tileManifest || !localPublishingAvailable;
+    els.tileDelete.disabled = tileProcessing || bulkTiles || !tileManifest || !publishAllowed;
     els.tileGenerateAll.disabled = bulkTiles || processingTiles.size > 0 || !localPublishingAvailable;
 
     const sceneSettings = nodeId ? model.getSceneSettings(nodeId) : normaliseSceneSettings();
@@ -2703,8 +3069,8 @@ function createPanel({
     const labels = { processing: "قيد المعالجة", ready: "جاهزة", missing: "مفقودة", outdated: "قديمة", incomplete: "غير مكتملة", "original-invalid": "الصورة الأصلية غير صالحة", "original-missing": "الصورة الأصلية مفقودة", failed: "فشل المعالجة" };
     const manifest = tileState?.manifest;
     const sourceImage = managedImages.find((image) => image.url === sourceNode?.panorama);
-    const sourceWidth = manifest?.sourceWidth || sourceImage?.width;
-    const sourceHeight = manifest?.sourceHeight || sourceImage?.height;
+    const sourceWidth = tileState?.sourceWidth || sourceImage?.width || manifest?.sourceWidth;
+    const sourceHeight = tileState?.sourceHeight || sourceImage?.height || manifest?.sourceHeight;
     const highest = manifest?.levels?.reduce((best, level) => !best || level.width * level.height > best.width * best.height ? level : best, null);
     const count = manifest?.levels?.reduce((sum, level) => sum + (Number(level.columns) || 0) * (Number(level.rows) || 0), 0);
     els.tileSceneName.textContent = sourceNode?.name || "—";
@@ -2718,31 +3084,18 @@ function createPanel({
     els.tileGenerate.textContent = processing ? "قيد المعالجة…" : status === "failed" ? "إعادة المحاولة" : ["original-invalid", "original-missing"].includes(status) ? "فحص Tiles" : ["ready", "outdated", "incomplete"].includes(status) ? "إعادة إنشاء Tiles" : "إنشاء Tiles";
     els.tileGenerate.disabled = processing || bulkTiles || !localPublishingAvailable || !sourceNode;
     els.tileRefresh.disabled = processing || bulkTiles || !localPublishingAvailable;
-    els.tileDelete.disabled = processing || bulkTiles || !manifest || !localPublishingAvailable;
+    els.tileDelete.disabled = processing || bulkTiles || !manifest || !publishAllowed;
     els.tileGenerateAll.disabled = bulkTiles || processingTiles.size > 0 || !localPublishingAvailable;
     accordion.setSummary("tiles", els.tileStatus.textContent);
   }
 
   /** نقل السهم المحدد إلى إحداثيات معيّنة وتطبيقها فورًا على العارض. */
   function place(yawRad, pitchRad) {
-    const nodeId = currentNodeId();
-    if (!nodeId) return;
-
-    const updated = model.setLinkPosition(nodeId, selectedIndex, {
-      yaw: `${norm360(toDeg(yawRad))}deg`,
-      pitch: `${toDeg(pitchRad)}deg`,
-    });
-    if (!updated) {
+    if (!commitSelectedHotspotPosition(yawRad, pitchRad)) {
       note("لا يوجد سهم محدد في هذا المشهد.");
       return;
     }
-
-    // إعادة رسم الأسهم بدون إعادة تحميل البانوراما
-    tour.updateNode({ id: nodeId, links: model.listLinks(nodeId) });
-    persistHotspots(model.nodes);
-
-    render();
-    copy(model.serializeNode(nodeId), "تم نقل السهم ونسخ القيم.");
+    note("وُضعت نقطة الانتقال في وسط العرض وحُفظ موضعها.");
   }
 
   function sceneImageError(scene) {
@@ -2784,14 +3137,14 @@ function createPanel({
     );
     persistHotspots(model.nodes);
     pendingHotspotSelection = { nodeId: sourceNodeId, index: newIndex };
-    tour.updateNode({ id: sourceNodeId, links: model.listLinks(sourceNodeId) });
+    tour.updateNode({ id: sourceNodeId, links: viewerSafeLinks(model, sourceNodeId) });
     // تحديث العقدة قد يطلق node-changed للمشهد نفسه؛ أعد اختيار النقطة الجديدة بعده.
-    selectedIndex = newIndex;
+    selectHotspot(newIndex, sourceNodeId);
     editorTabs.activate("edit");
     render();
     requestAnimationFrame(() => {
       if (currentNodeId() !== sourceNodeId || !model.listLinks(sourceNodeId)[newIndex]) return;
-      selectedIndex = newIndex;
+      selectHotspot(newIndex, sourceNodeId);
       render();
     });
     note(successMessage || `أُضيفت نقطة انتقال إلى ${targetNode.name}.`);
@@ -2817,10 +3170,82 @@ function createPanel({
 
   function cancelHotspotSceneDrag() {
     if (hotspotSceneDrag) hotspotSceneDrag.cancelled = true;
+    cancelAnimationFrame(hotspotAutoPanFrame);
+    hotspotAutoPanFrame = 0;
+    hotspotAutoPanTime = 0;
     hotspotSceneDrag = null;
     hotspotDropPreview.hidden = true;
     viewer.container.classList.remove("ae-hotspot-drop-target");
     document.body.classList.remove("ae-hotspot-scene-dragging");
+  }
+
+  function hotspotAutoPanVelocity(clientX, clientY) {
+    const rect = viewer.container.getBoundingClientRect();
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
+    const edgeZone = Math.min(90, Math.max(60, Math.min(rect.width, rect.height) * 0.12));
+    const ease = (distance) => {
+      const depth = Math.min(1, Math.max(0, (edgeZone - distance) / edgeZone));
+      return depth * depth;
+    };
+    const left = ease(clientX - rect.left);
+    const right = ease(rect.right - clientX);
+    const top = ease(clientY - rect.top);
+    const bottom = ease(rect.bottom - clientY);
+    return {
+      yaw: (right - left) * Math.PI / 3,
+      pitch: (top - bottom) * Math.PI / 4,
+    };
+  }
+
+  function stopHotspotAutoPan() {
+    cancelAnimationFrame(hotspotAutoPanFrame);
+    hotspotAutoPanFrame = 0;
+    hotspotAutoPanTime = 0;
+  }
+
+  function runHotspotAutoPan(time) {
+    hotspotAutoPanFrame = 0;
+    const drag = hotspotSceneDrag;
+    if (!drag || drag.cancelled || drag.completed || !viewer.container.isConnected || !document.hasFocus()) {
+      stopHotspotAutoPan();
+      return;
+    }
+    const velocity = hotspotAutoPanVelocity(drag.clientX, drag.clientY);
+    if (!velocity || (!velocity.yaw && !velocity.pitch)) {
+      stopHotspotAutoPan();
+      return;
+    }
+    const elapsed = hotspotAutoPanTime ? Math.min(0.05, (time - hotspotAutoPanTime) / 1000) : 0;
+    hotspotAutoPanTime = time;
+    if (elapsed) {
+      const current = viewer.getPosition();
+      viewer.rotate({
+        yaw: current.yaw + velocity.yaw * elapsed,
+        pitch: current.pitch + velocity.pitch * elapsed,
+      });
+      const position = viewerPositionAt(drag.clientX, drag.clientY);
+      if (position) {
+        drag.position = position.spherical;
+        hotspotDropPreview.style.left = `${position.x}px`;
+        hotspotDropPreview.style.top = `${position.y}px`;
+        els.cursor.textContent = `الانحراف ${norm360(toDeg(position.spherical.yaw))}° · الميل ${toDeg(position.spherical.pitch)}°`;
+      }
+    }
+    hotspotAutoPanFrame = requestAnimationFrame(runHotspotAutoPan);
+  }
+
+  function updateHotspotAutoPan(clientX, clientY) {
+    const drag = hotspotSceneDrag;
+    if (!drag) return;
+    drag.clientX = clientX;
+    drag.clientY = clientY;
+    const velocity = hotspotAutoPanVelocity(clientX, clientY);
+    if (!velocity || (!velocity.yaw && !velocity.pitch)) {
+      stopHotspotAutoPan();
+    } else if (!hotspotAutoPanFrame) {
+      hotspotAutoPanTime = 0;
+      hotspotAutoPanFrame = requestAnimationFrame(runHotspotAutoPan);
+    }
   }
 
   const handleHotspotSceneDragStart = (event) => {
@@ -2839,7 +3264,7 @@ function createPanel({
       note(imageError);
       return;
     }
-    hotspotSceneDrag = { targetNodeId, completed: false, cancelled: false };
+    hotspotSceneDrag = { targetNodeId, completed: false, cancelled: false, clientX: 0, clientY: 0, position: null };
     event.dataTransfer.effectAllowed = "link";
     event.dataTransfer.setData("text/x-beit-nhar-8-scene", targetNodeId);
     event.dataTransfer.setData("text/plain", targetNodeId);
@@ -2859,6 +3284,7 @@ function createPanel({
       event.dataTransfer.dropEffect = "none";
       hotspotDropPreview.hidden = true;
       viewer.container.classList.remove("ae-hotspot-drop-target");
+      stopHotspotAutoPan();
       return;
     }
     event.preventDefault();
@@ -2867,12 +3293,15 @@ function createPanel({
     hotspotDropPreview.style.top = `${position.y}px`;
     hotspotDropPreview.hidden = false;
     viewer.container.classList.add("ae-hotspot-drop-target");
+    drag.position = position.spherical;
+    updateHotspotAutoPan(event.clientX, event.clientY);
   });
 
   viewer.container.addEventListener("dragleave", (event) => {
     if (event.relatedTarget && viewer.container.contains(event.relatedTarget)) return;
     hotspotDropPreview.hidden = true;
     viewer.container.classList.remove("ae-hotspot-drop-target");
+    stopHotspotAutoPan();
   });
 
   viewer.container.addEventListener("drop", (event) => {
@@ -2895,6 +3324,8 @@ function createPanel({
     );
     cancelHotspotSceneDrag();
   });
+
+  window.addEventListener("blur", cancelHotspotSceneDrag);
 
   /* ---- الأحداث ---- */
 
@@ -2923,6 +3354,231 @@ function createPanel({
     );
   });
 
+  els.downloadBackup.addEventListener("click", () => {
+    const draft = model.toConfiguration();
+    const now = new Date();
+    const stamp = [
+      now.getFullYear(),
+      String(now.getMonth() + 1).padStart(2, "0"),
+      String(now.getDate()).padStart(2, "0"),
+      String(now.getHours()).padStart(2, "0"),
+      String(now.getMinutes()).padStart(2, "0"),
+    ];
+    const blob = new Blob([`${JSON.stringify(draft, null, 2)}\n`], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `beit-nhar-8-draft-${stamp[0]}-${stamp[1]}-${stamp[2]}-${stamp[3]}${stamp[4]}.json`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    note(`نُزّلت النسخة الاحتياطية ${anchor.download}.`);
+  });
+
+  /* ---- استيراد نسخة احتياطية (JSON) ----
+   * محلي بالكامل: يقرأ الملف في المتصفح، يعاينه، ولا يمسّ المسودة الحالية إلا
+   * بعد تأكيد صريح. النصوص المستوردة كلها تُهرّب قبل العرض. */
+  const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+  let pendingImport = null;
+
+  async function buildImportPreview(draft, filename, format) {
+    const scenes = Array.isArray(draft.scenes) ? draft.scenes : [];
+    const analysis = analyzeTourConfiguration(draft, { assets: managedImages, thumbnailUrls: managedThumbnailUrls });
+    const hotspotCount = scenes.reduce((total, scene) => total + (Array.isArray(scene.links) ? scene.links.length : 0), 0);
+    const panoramaCount = new Set(scenes.map((scene) => scene.panorama).filter(Boolean)).size;
+    const assetsScanned = managedImages.length > 0;
+    let missingPanorama = 0;
+    let missingThumbnail = 0;
+    if (assetsScanned) {
+      for (const scene of scenes) {
+        const asset = managedImages.find((image) => image.url === scene.panorama);
+        if (!asset || !asset.valid) missingPanorama += 1;
+        if (!managedThumbnailUrls.includes(scene.thumbnail) && (!asset?.hasThumbnail || asset?.thumbnail !== scene.thumbnail)) missingThumbnail += 1;
+      }
+    }
+    let tileIssues = 0;
+    const tileScenes = scenes.filter((scene) => scene.tiles);
+    if (tileScenes.length && localPublishingAvailable) {
+      try {
+        const response = await fetch("/__beit-nhar-8/tiles/status", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scenes: tileScenes.map(({ id, panorama }) => ({ id, panorama })) }),
+        });
+        const result = await response.json();
+        tileIssues = response.ok && Array.isArray(result.tiles)
+          ? result.tiles.filter((tile) => tile.status !== "ready").length
+          : tileScenes.length;
+      } catch {
+        tileIssues = tileScenes.length;
+      }
+    }
+    const unsafePaths = unsafeImportedAssetPaths(draft);
+    const supportedVersion = draft.version === TOUR_CONFIG_VERSION;
+    const structurallyOk = isRecoverableDraft(draft);
+    const canRestore = structurallyOk && supportedVersion && unsafePaths.length === 0;
+    return {
+      filename, format, draft, scenes, analysis, hotspotCount, panoramaCount,
+      assetsScanned, missingPanorama, missingThumbnail, tileIssues, unsafePaths,
+      version: draft.version, supportedVersion, structurallyOk, canRestore,
+    };
+  }
+
+  function renderImportPreview(preview) {
+    const row = (label, value, tone = "") =>
+      `<div class="ae-import-row${tone ? ` ${tone}` : ""}"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`;
+    const formatLabel = preview.format === "raw" ? "مسودة خام" : preview.format === "wrapped" ? "صيغة مغلّفة" : "غير معروفة";
+    const errorCount = preview.analysis.summary.errorCount;
+    const warningCount = preview.analysis.summary.warningCount;
+    const unknown = preview.assetsScanned ? null : "غير مفحوص";
+    els.importPreview.innerHTML = `
+      ${row("اسم الملف", preview.filename)}
+      ${row("صيغة النسخة", formatLabel, preview.format === "unknown" ? "is-error" : "")}
+      ${row("إصدار المخطط", preview.supportedVersion ? String(preview.version) : `${preview.version} (غير مدعوم)`, preview.supportedVersion ? "" : "is-error")}
+      ${row("عدد المشاهد", String(preview.scenes.length))}
+      ${row("عدد نقاط الانتقال", String(preview.hotspotCount))}
+      ${row("مشهد البداية", preview.scenes[0]?.id ?? "—")}
+      ${row("صور البانوراما المشار إليها", String(preview.panoramaCount))}
+      ${row("صور بانوراما مفقودة", unknown ?? String(preview.missingPanorama), preview.missingPanorama ? "is-warn" : "")}
+      ${row("صور مصغّرة مفقودة", unknown ?? String(preview.missingThumbnail), preview.missingThumbnail ? "is-warn" : "")}
+      ${row("بلاطات مفقودة أو قديمة", String(preview.tileIssues), preview.tileIssues ? "is-warn" : "")}
+      ${row("أخطاء التحقق", String(errorCount), errorCount ? "is-error" : "")}
+      ${row("تحذيرات التحقق", String(warningCount), warningCount ? "is-warn" : "")}
+      ${preview.unsafePaths.length ? `<p class="ae-import-block">مسارات أصول غير آمنة مرفوضة: ${escapeHtml(preview.unsafePaths.join("، "))}</p>` : ""}
+      ${!preview.structurallyOk ? `<p class="ae-import-block">بنية الملف غير صالحة كمسودة قابلة للاستعادة.</p>` : ""}
+      ${preview.structurallyOk && !preview.supportedVersion ? `<p class="ae-import-block">إصدار المخطط غير مدعوم؛ تعذّرت الاستعادة.</p>` : ""}
+      ${preview.canRestore && errorCount ? `<p class="ae-hint">يمكن الاستعادة، لكن النشر سيبقى محظورًا حتى تُصلَح الأخطاء.</p>` : ""}
+    `;
+    els.importRestore.disabled = !preview.canRestore;
+  }
+
+  function applyImportedConfiguration(config, filename) {
+    const previousConfiguration = model.toConfiguration();
+    persistDraftConfiguration(previousConfiguration); // لقطة استرجاع قبل الاستيراد
+    model.replaceConfiguration(config);
+    persistHotspots(model.nodes);
+    persistInitialViews(model.nodes);
+    persistSceneSettings(model.nodes);
+    persistNadirSettings(model.nodes, { nadirCover: model.getGlobalNadir() });
+    persistFilmstripSettings(model.nodes, { filmstrip: model.getFilmstripSettings() });
+    const sceneId = model.nodes[0]?.id;
+    selectedNodeId = sceneId;
+    pendingHotspotSelection = null;
+    selectHotspot(-1, sceneId);
+    tour.setNodes(viewerSafeNodes(model), sceneId);
+    sceneFilmstrip.update({ immediate: true, refreshThumbnails: true });
+    forcedHistoryKey = "import"; // إدخال سجل واحد قابل للتراجع
+    render();
+    updateDraftState(); // يحفظ محليًا + لقطة + يجدول الحفظ على الخادم
+    scheduleTourAnalysis();
+    syncRestoredThumbnails(previousConfiguration, config);
+    note(`استُعيدت النسخة الاحتياطية «${filename}» وحُفظت محليًا وعلى الخادم.`);
+  }
+
+  els.importBackup.addEventListener("click", () => els.importFile.click());
+  els.importFile.addEventListener("change", async (event) => {
+    const opener = els.importBackup;
+    const file = event.target.files?.[0];
+    els.importFile.value = ""; // اسمح بإعادة اختيار الملف نفسه
+    pendingImport = null;
+    if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) {
+      note(`الملف كبير جدًا (الحد ${Math.round(MAX_IMPORT_BYTES / 1024 / 1024)}MB).`);
+      return;
+    }
+    let text;
+    try { text = await file.text(); } catch { note("تعذّرت قراءة الملف."); return; }
+    let parsed;
+    try { parsed = JSON.parse(text); } catch { note("الملف ليس JSON صالحًا."); return; }
+    const { format, draft } = extractImportedDraft(parsed);
+    if (!draft) { note("لا يحتوي الملف على مسودة قابلة للاستعادة."); return; }
+    let normalized;
+    try { normalized = cloneTourConfiguration(draft); } catch { note("تعذّرت معالجة المسودة المستوردة."); return; }
+    const preview = await buildImportPreview(normalized, file.name, format);
+    pendingImport = preview.canRestore ? { draft: normalized, filename: file.name } : null;
+    renderImportPreview(preview);
+    openWorkspace("import", opener);
+  });
+  els.importCancel.addEventListener("click", () => { pendingImport = null; closeWorkspace(); });
+  els.importRestore.addEventListener("click", () => {
+    if (!pendingImport) return;
+    const { draft, filename } = pendingImport;
+    pendingImport = null;
+    closeWorkspace();
+    applyImportedConfiguration(draft, filename);
+  });
+
+  /* ---- فتح على جهاز آخر (LAN + QR) ----
+   * محلي بالكامل: يجلب معلومات الشبكة الآمنة من الخادم، يولّد QR محليًا، ولا يرسل
+   * شيئًا لأي خدمة خارجية. لا يظهر إطلاقًا في وضع الزائر (المحرر لا يُحمّل أصلًا). */
+  let currentLanUrl = null;
+
+  async function renderNetworkInfo() {
+    currentLanUrl = null;
+    els.networkCopy.disabled = true;
+    els.networkBody.innerHTML = `<p class="ae-hint">جارٍ جلب معلومات الشبكة…</p>`;
+    let info;
+    try {
+      const response = await fetch("/__beit-nhar-8/network-info", { cache: "no-store", headers: { Accept: "application/json" } });
+      info = await response.json();
+      if (!response.ok || !info.ok) throw new Error(info.error || `HTTP ${response.status}`);
+    } catch {
+      els.networkBody.innerHTML = `<p class="ae-import-block">تعذّر جلب معلومات الشبكة المحلية.</p>`;
+      return;
+    }
+    const lanUrls = Array.isArray(info.lanUrls) ? info.lanUrls : [];
+    const lanIps = Array.isArray(info.lanIps) ? info.lanIps : [];
+    currentLanUrl = lanUrls[0] || null;
+    const row = (label, value) => `<div class="ae-import-row"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`;
+    const qrBlock = currentLanUrl
+      ? `<div class="ae-network-qr">${buildQrSvg(currentLanUrl)}</div>
+         <p class="ae-network-qr-caption"><a href="${escapeHtml(currentLanUrl)}" rel="noopener">${escapeHtml(currentLanUrl)}</a></p>`
+      : "";
+    els.networkBody.innerHTML = `
+      ${row("الرابط المحلي", info.localhostUrl)}
+      ${currentLanUrl ? row("رابط الشبكة المحلية", currentLanUrl) : ""}
+      ${lanUrls.slice(1).map((url) => row("رابط شبكة إضافي", url)).join("")}
+      ${row("عنوان IP", lanIps[0] || "—")}
+      ${lanIps.slice(1).map((ip) => row("عنوان IP إضافي", ip)).join("")}
+      ${row("المنفذ", String(info.port))}
+      ${qrBlock}
+      <p class="ae-network-notice">${currentLanUrl
+        ? "يعمل هذا الرابط فقط للأجهزة المتصلة بالشبكة المحلية نفسها."
+        : "لم يتم العثور على عنوان شبكة محلية يمكن الوصول إليه."}</p>
+      ${currentLanUrl && !info.lanApisEnabled
+        ? `<p class="ae-hint">حفظ المسودة والصور والبلاطات عبر الشبكة المحلية معطّل. شغّل الخادم بـ <code>BN8_LAN_EDITOR=1</code> لتفعيلها. يبقى النشر والحذف على الجهاز المضيف فقط.</p>`
+        : ""}
+    `;
+    els.networkCopy.disabled = !currentLanUrl;
+  }
+
+  els.openNetwork.addEventListener("click", (event) => openWorkspace("network", event.currentTarget));
+  els.networkRefresh.addEventListener("click", renderNetworkInfo);
+  els.networkClose.addEventListener("click", () => closeWorkspace());
+  els.networkCopy.addEventListener("click", async () => {
+    if (!currentLanUrl) return;
+    try {
+      await navigator.clipboard.writeText(currentLanUrl);
+      note("تم نسخ الرابط");
+    } catch {
+      try {
+        const field = document.createElement("textarea");
+        field.value = currentLanUrl;
+        field.setAttribute("readonly", "");
+        field.style.position = "fixed";
+        field.style.opacity = "0";
+        document.body.appendChild(field);
+        field.select();
+        const copied = document.execCommand("copy");
+        field.remove();
+        note(copied ? "تم نسخ الرابط" : "تعذّر نسخ الرابط. انسخه يدويًا.");
+      } catch {
+        note("تعذّر نسخ الرابط. انسخه يدويًا.");
+      }
+    }
+  });
+
   const analysisClick = (event) => {
     const item = event.target.closest("[data-issue-scene]");
     if (!item) return;
@@ -2934,10 +3590,27 @@ function createPanel({
   };
   els.validationResults.addEventListener("click", analysisClick);
   els.connectivityPanels.addEventListener("click", analysisClick);
+  els.relationshipMap.addEventListener("error", (event) => {
+    const image = event.target.closest?.(".ae-map-thumbnail");
+    if (!image) return;
+    const fallback = image.dataset.fallback;
+    if (fallback && image.dataset.fallbackTried !== "true") {
+      image.dataset.fallbackTried = "true";
+      image.setAttribute("href", fallback);
+      image.hidden = false;
+      return;
+    }
+    image.hidden = true;
+  }, true);
+  els.relationshipMap.addEventListener("load", (event) => {
+    const image = event.target.closest?.(".ae-map-thumbnail");
+    if (image) image.hidden = false;
+  }, true);
   els.relationshipMap.addEventListener("click", (event) => {
     const edge = event.target.closest("[data-map-source]");
     if (edge) {
       closeWorkspace({ restoreFocus: false });
+      accordion.revealRequired("hotspots", "map-navigation");
       openAnalysisLocation(edge.dataset.mapSource, Number(edge.dataset.mapHotspot), { tab: "edit", section: "appearance" });
       return;
     }
@@ -2953,6 +3626,7 @@ function createPanel({
     if (edge) {
       event.preventDefault();
       closeWorkspace({ restoreFocus: false });
+      accordion.revealRequired("hotspots", "map-navigation");
       openAnalysisLocation(edge.dataset.mapSource, Number(edge.dataset.mapHotspot), { tab: "edit", section: "appearance" });
       return;
     }
@@ -2997,12 +3671,12 @@ function createPanel({
     } catch (error) {
       setPublishStatus(`فشل النشر ولم ندّعِ نجاحه: ${error.message}`, "error");
     } finally {
-      els.publish.disabled = !localPublishingAvailable;
+      els.publish.disabled = !publishAllowed || !validateTourConfiguration(model.toConfiguration()).valid;
     }
   });
 
   els.restorePublished.addEventListener("click", () => {
-    if (!confirm("استبدال المسودة الحالية بآخر نسخة منشورة؟ لن يتغير الملف المنشور.")) return;
+    if (!confirmRiskyAction("استبدال المسودة الحالية بآخر نسخة منشورة؟ لن يتغير الملف المنشور.")) return;
     if (!persistDraftConfiguration(lastPublishedConfiguration)) {
       setPublishStatus("تعذّر حفظ النسخة المنشورة كمسودة.", "error");
       return;
@@ -3016,6 +3690,20 @@ function createPanel({
     const sequence = ++draftSaveSequence;
     failedDraft = null;
     saveDraftToServer(retry.draft, retry.serialized, sequence);
+  });
+
+  window.addEventListener("online", () => {
+    if (!failedDraft || !localPublishingAvailable) return;
+    const retry = failedDraft;
+    const sequence = ++draftSaveSequence;
+    failedDraft = null;
+    saveDraftToServer(retry.draft, retry.serialized, sequence);
+  });
+
+  window.addEventListener("beforeunload", (event) => {
+    if (draftHasDurableCopy) return;
+    event.preventDefault();
+    event.returnValue = "";
   });
 
   document.addEventListener("keydown", (event) => {
@@ -3071,10 +3759,11 @@ function createPanel({
       if (viewer.container.hasPointerCapture(drag.pointerId)) {
         viewer.container.releasePointerCapture(drag.pointerId);
       }
-      model.setLinkPosition(drag.nodeId, drag.index, drag.originalPosition);
+      const selection = resolveSelectedHotspot(drag.nodeId, drag.hotspotId, drag.index);
+      if (selection) model.setLinkPosition(drag.nodeId, selection.index, drag.originalPosition);
       drag.element.style.removeProperty("translate");
       drag.element.classList.remove("is-editor-dragging");
-      tour.updateNode({ id: drag.nodeId, links: model.listLinks(drag.nodeId) });
+      refreshHotspotNode(drag.nodeId);
       render();
       note("أُلغي نقل نقطة الانتقال وأعيد موضعها الأصلي.");
       return;
@@ -3143,9 +3832,9 @@ function createPanel({
 
   function renderHotspotPosition() {
     countRenderDomain("position");
-    const link = model.listLinks(currentNodeId())[selectedIndex];
+    const link = resolveSelectedHotspot()?.link;
     if (!link) return;
-    const value = `الانحراف ${link.position?.yaw ?? "—"} · الميل ${link.position?.pitch ?? "—"}`;
+    const value = `الانحراف ${hotspotPositionDegrees(link.position?.yaw, true)}° · الميل ${hotspotPositionDegrees(link.position?.pitch)}°`;
     els.summaryPosition.textContent = value;
     els.summaryPosition.title = value;
     syncRenderedHotspots();
@@ -3157,6 +3846,39 @@ function createPanel({
     scheduleTechnicalOutput();
     scheduleDraftState();
     if (connectivity) scheduleTourAnalysis();
+  }
+
+  function resolveSelectedHotspot(nodeId = currentNodeId(), hotspotId = selectedHotspotId, fallbackIndex = selectedIndex) {
+    if (!nodeId) return null;
+    const links = model.listLinks(nodeId);
+    const index = hotspotId
+      ? links.findIndex((link) => link.data?.hotspotId === hotspotId)
+      : normaliseHotspotIndex(fallbackIndex);
+    if (index < 0 || index >= links.length) return null;
+    const link = links[index];
+    if (nodeId === currentNodeId()) {
+      selectedIndex = index;
+      selectedHotspotId = link.data?.hotspotId || null;
+    }
+    return { nodeId, index, link, hotspotId: link.data?.hotspotId || null };
+  }
+
+  function refreshHotspotNode(nodeId) {
+    tour.updateNode({ id: nodeId, links: viewerSafeLinks(model, nodeId) });
+  }
+
+  function commitSelectedHotspotPosition(yaw, pitch, selection = resolveSelectedHotspot()) {
+    if (!selection || ![yaw, pitch].every(Number.isFinite)) return false;
+    const updated = model.setLinkPosition(
+      selection.nodeId,
+      selection.index,
+      normaliseHotspotPosition(yaw, pitch)
+    );
+    if (!updated) return false;
+    refreshHotspotNode(selection.nodeId);
+    renderHotspotPosition();
+    commitTargetedHotspotEdit();
+    return true;
   }
 
   function applySelectedAppearance({ commit = true } = {}) {
@@ -3194,6 +3916,7 @@ function createPanel({
       pointerId: event.pointerId,
       nodeId,
       index,
+      hotspotId: link.data?.hotspotId || null,
       element: hotspot,
       startX: event.clientX,
       startY: event.clientY,
@@ -3214,10 +3937,12 @@ function createPanel({
     drag.moved = true;
     const position = viewerPositionAt(event.clientX, event.clientY);
     if (position) {
-      model.setLinkPosition(drag.nodeId, drag.index, {
-        yaw: `${norm360(toDeg(position.spherical.yaw))}deg`,
-        pitch: `${toDeg(position.spherical.pitch)}deg`,
-      });
+      const selection = resolveSelectedHotspot(drag.nodeId, drag.hotspotId, drag.index);
+      if (selection) model.setLinkPosition(
+        drag.nodeId,
+        selection.index,
+        normaliseHotspotPosition(position.spherical.yaw, position.spherical.pitch)
+      );
       drag.element.style.translate = `${dx}px ${dy}px`;
       drag.element.classList.add("is-editor-dragging");
       els.cursor.textContent = `الانحراف ${norm360(toDeg(position.spherical.yaw))}° · الميل ${toDeg(position.spherical.pitch)}°`;
@@ -3235,10 +3960,11 @@ function createPanel({
     drag.element.classList.remove("is-editor-dragging");
     if (drag.moved) {
       suppressViewerClickUntil = performance.now() + 500;
-      tour.updateNode({ id: drag.nodeId, links: model.listLinks(drag.nodeId) });
-      renderHotspotPosition();
-      commitTargetedHotspotEdit();
-      note("تم نقل نقطة الانتقال وحفظ موضعها.");
+      const selection = resolveSelectedHotspot(drag.nodeId, drag.hotspotId, drag.index);
+      const position = selection?.link?.position;
+      if (selection && position && commitSelectedHotspotPosition(position.yaw, position.pitch, selection)) {
+        note("تم نقل نقطة الانتقال وحفظ موضعها.");
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
     }
@@ -3248,10 +3974,11 @@ function createPanel({
     const drag = draggedHotspot;
     if (!drag || drag.pointerId !== event.pointerId) return;
     draggedHotspot = null;
-    model.setLinkPosition(drag.nodeId, drag.index, drag.originalPosition);
+    const selection = resolveSelectedHotspot(drag.nodeId, drag.hotspotId, drag.index);
+    if (selection) model.setLinkPosition(drag.nodeId, selection.index, drag.originalPosition);
     drag.element.style.removeProperty("translate");
     drag.element.classList.remove("is-editor-dragging");
-    tour.updateNode({ id: drag.nodeId, links: model.listLinks(drag.nodeId) });
+    refreshHotspotNode(drag.nodeId);
     renderHotspotPosition();
   }, true);
 
@@ -3268,7 +3995,7 @@ function createPanel({
       const hotspot = event.target.closest(".psv-virtual-tour-link.bn8-hotspot");
       deletePending = null;
       if (hotspot) {
-        selectedIndex = Number(hotspot.dataset.hotspotIndex);
+        selectHotspot(Number(hotspot.dataset.hotspotIndex));
         editorTabs.activate("edit");
         render();
         if (!previewing) {
@@ -3277,8 +4004,8 @@ function createPanel({
         }
         return;
       }
-      selectedIndex = -1;
-      render();
+      // النقر على مساحة فارغة ليس أمرًا صريحًا لإلغاء التحديد، كما أن PSV
+      // قد يصدر هذه النقرة بعد سحب البانوراما للدوران.
     },
     true
   );
@@ -3335,7 +4062,7 @@ function createPanel({
       : model.applyHotspotAngleToAll(value);
     if (JSON.stringify(model.toConfiguration()) === before) forcedHistoryKey = null;
     persistHotspots(model.nodes);
-    for (const node of model.nodes) tour.updateNode({ id: node.id, links: model.listLinks(node.id) });
+    for (const node of model.nodes) tour.updateNode({ id: node.id, links: viewerSafeLinks(model, node.id) });
     render();
     bulkAppearanceBusy = false;
     render();
@@ -3740,7 +4467,7 @@ function createPanel({
       const response = await fetch("/__beit-nhar-8/tiles/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sceneId: scene.id, panorama: scene.panorama }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
-      scene.tiles = { required: false, version: result.manifest.version, manifest: `/images/beit-nhar-8/tiles/${scene.id}/manifest.json`, sourceHash: result.manifest.sourceHash };
+      scene.tiles = { required: false, version: result.manifest.generationVersion, manifest: `/images/beit-nhar-8/tiles/${scene.id}/manifest.json`, sourceHash: result.manifest.sourceSha256 };
       tileStates.set(scene.id, { status: "ready", sceneId: scene.id, manifest: result.manifest });
       scheduleDraftState();
       scheduleTourAnalysis();
@@ -3771,7 +4498,7 @@ function createPanel({
       const result = await response.json(); if (!response.ok) throw new Error(result.error);
       for (const item of result.results) {
         const scene = model.getNode(item.sceneId);
-        if (item.ok && item.manifest) { scene.tiles = { required: false, version: item.manifest.version, manifest: `/images/beit-nhar-8/tiles/${scene.id}/manifest.json`, sourceHash: item.manifest.sourceHash }; tileStates.set(scene.id, { status: "ready", sceneId: scene.id, manifest: item.manifest }); }
+        if (item.ok && item.manifest) { scene.tiles = { required: false, version: item.manifest.generationVersion, manifest: `/images/beit-nhar-8/tiles/${scene.id}/manifest.json`, sourceHash: item.manifest.sourceSha256 }; tileStates.set(scene.id, { status: "ready", sceneId: scene.id, manifest: item.manifest }); }
         else if (!item.ok) tileStates.set(item.sceneId, { status: "failed", sceneId: item.sceneId, error: item.error });
       }
       scheduleDraftState();
@@ -3862,6 +4589,7 @@ function createPanel({
   let managedThumbnailUrls = [];
   const selectedImages = new Set();
   let imageLibraryListView = false;
+  let pendingImageApproval = null;
 
   function setImageStatus(message, state = "") {
     els.imageStatus.textContent = message;
@@ -3952,7 +4680,7 @@ function createPanel({
         <div class="ae-library-content"><div class="ae-library-badges">${record.statuses.map((status) => `<span data-state="${status}">${statusLabels[status]}</span>`).join("")}</div>
         <b title="${escapeHtml(record.name)}">${escapeHtml(primaryScene?.name || record.name)}</b><small title="${escapeHtml(record.search)}">${escapeHtml(primaryScene ? `${primaryScene.id} · ${record.name}` : record.name)}</small><small>${escapeHtml(metadata)}</small>
         ${record.statuses.includes("unused") && image ? `<label class="ae-library-select"><input type="checkbox" data-image-select="${escapeHtml(image.url)}"${selectedImages.has(image.url) ? " checked" : ""}${image.valid && image.hasThumbnail ? "" : " disabled"}><span>تحديد لإضافتها كمشهد</span></label><input type="text" data-image-name="${escapeHtml(image.url)}" value="${escapeHtml(pathName(image.name))}" maxlength="120" aria-label="اسم المشهد الجديد">` : ""}
-        <div class="ae-library-actions">${image?.valid ? `<button type="button" data-image-process="${escapeHtml(image.url)}">إعادة معالجة الصورة المصغرة</button>` : ""}${record.statuses.includes("unused") && image ? `<button type="button" data-image-delete="${escapeHtml(image.url)}">حذف الملف</button>` : ""}${primaryScene ? `<button type="button" data-image-remove-scene="${escapeHtml(primaryScene.id)}"${model.nodes.length <= 1 ? " disabled" : ""}>إزالة المشهد</button>` : ""}</div></div>
+        <div class="ae-library-actions">${image?.valid ? `<button type="button" data-image-process="${escapeHtml(image.url)}">إعادة معالجة الصورة المصغرة</button>` : ""}${record.statuses.includes("unused") && image && publishAllowed ? `<button type="button" class="ae-button--danger" data-image-delete="${escapeHtml(image.url)}">حذف الملف</button>` : ""}${primaryScene ? `<button type="button" class="ae-button--danger" data-image-remove-scene="${escapeHtml(primaryScene.id)}"${model.nodes.length <= 1 ? " disabled" : ""}>إزالة المشهد</button>` : ""}</div></div>
       </article>`;
     }).join("");
   }
@@ -3984,6 +4712,76 @@ function createPanel({
     }
   }
 
+  const approvalDecisionLabel = (decision) => ({
+    "already-approved": "معتمدة مسبقًا — لا تغيير",
+    "duplicate-reuse": "بصمة مطابقة — إعادة استخدام النسخة الإنتاجية",
+    copy: "نسخ جديد",
+  }[decision] || decision);
+
+  function renderImageApprovalPlan(plan) {
+    els.imageApprovalPreview.innerHTML = `
+      <div class="ae-approval-table-wrap">
+        <table class="ae-approval-table">
+          <thead><tr><th>المشهد</th><th>المصدر الحالي</th><th>SHA-256</th><th>الأبعاد</th><th>الحجم</th><th>اسم الإنتاج</th><th>مسار الإنتاج</th><th>الصورة المصغرة</th><th>القرار</th></tr></thead>
+          <tbody>${plan.map((record) => `<tr>
+            <td><b>${escapeHtml(record.sceneName)}</b><small>${escapeHtml(record.sceneId)}</small></td>
+            <td><code>${escapeHtml(record.sourcePath)}</code></td>
+            <td><code title="${escapeHtml(record.sourceSha256)}">${escapeHtml(record.sourceSha256)}</code></td>
+            <td>${record.sourceWidth}×${record.sourceHeight}</td>
+            <td>${escapeHtml(formatFileSize(record.sourceBytes))}</td>
+            <td><code>${escapeHtml(record.productionFilename)}</code></td>
+            <td><code>${escapeHtml(record.productionPath)}</code></td>
+            <td><code>${escapeHtml(record.thumbnailPath)}</code></td>
+            <td>${escapeHtml(approvalDecisionLabel(record.decision))}</td>
+          </tr>`).join("")}</tbody>
+        </table>
+      </div>`;
+  }
+
+  async function openImageApprovalPreview(opener) {
+    pendingImageApproval = null;
+    els.imageApprovalCheck.checked = false;
+    els.imageApprovalApply.disabled = true;
+    els.imageApprovalStatus.textContent = "جارٍ إعداد المعاينة دون تغيير أي ملف…";
+    els.imageApprovalPreview.innerHTML = "";
+    openWorkspace("image-approval", opener);
+    try {
+      const result = await imageApi("approval/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config: model.toConfiguration() }),
+      });
+      pendingImageApproval = { plan: result.plan, confirmation: result.confirmationText };
+      els.imageApprovalConfirmation.textContent = result.confirmationText;
+      renderImageApprovalPlan(result.plan);
+      els.imageApprovalStatus.textContent = "المعاينة فقط؛ لم تُنسخ ملفات ولم تتغيّر المسودة.";
+    } catch (error) {
+      els.imageApprovalConfirmation.textContent = "تعذّر إنشاء خطة آمنة.";
+      els.imageApprovalStatus.textContent = `فشلت المعاينة: ${error.message}`;
+    }
+  }
+
+  function applyApprovedConfiguration(config) {
+    const previousConfiguration = model.toConfiguration();
+    persistDraftConfiguration(previousConfiguration);
+    model.replaceConfiguration(config);
+    persistHotspots(model.nodes);
+    persistInitialViews(model.nodes);
+    persistSceneSettings(model.nodes);
+    persistNadirSettings(model.nodes, { nadirCover: model.getGlobalNadir() });
+    persistFilmstripSettings(model.nodes, { filmstrip: model.getFilmstripSettings() });
+    const sceneId = model.nodes[0]?.id;
+    selectedNodeId = sceneId;
+    pendingHotspotSelection = null;
+    selectHotspot(-1, sceneId);
+    tour.setNodes(viewerSafeNodes(model), sceneId);
+    sceneFilmstrip.update({ immediate: true, refreshThumbnails: true });
+    forcedHistoryKey = "image-approval";
+    render();
+    updateDraftState();
+    scheduleTourAnalysis();
+  }
+
   function uniqueSceneId(filename) {
     const base = String(filename || "scene").normalize("NFKD").toLowerCase()
       .replace(/\.[^.]+$/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "scene";
@@ -4005,6 +4803,39 @@ function createPanel({
     els.imageFileInput.click();
   });
   els.imageRefreshCompact.addEventListener("click", () => refreshManagedImages());
+  els.openImageApproval.addEventListener("click", (event) => openImageApprovalPreview(event.currentTarget));
+  els.imageApprovalCheck.addEventListener("change", () => {
+    els.imageApprovalApply.disabled = !pendingImageApproval || !els.imageApprovalCheck.checked;
+  });
+  els.imageApprovalCancel.addEventListener("click", () => {
+    pendingImageApproval = null;
+    closeWorkspace();
+  });
+  els.imageApprovalApply.addEventListener("click", async () => {
+    if (!pendingImageApproval || !els.imageApprovalCheck.checked) return;
+    els.imageApprovalApply.disabled = true;
+    els.imageApprovalStatus.textContent = "جارٍ النسخ والتحقق والحفظ الذري…";
+    try {
+      const result = await imageApi("approval/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          config: model.toConfiguration(),
+          plan: pendingImageApproval.plan,
+          confirmed: true,
+          confirmation: pendingImageApproval.confirmation,
+        }),
+      });
+      pendingImageApproval = null;
+      applyApprovedConfiguration(result.approved);
+      closeWorkspace();
+      await refreshManagedImages("تم اعتماد صور الإنتاج والتحقق من البصمات وتحديث المسودة.");
+      note("تم اعتماد صور الإنتاج فقط؛ بقيت إعدادات الكاميرا ونقاط الانتقال كما هي.");
+    } catch (error) {
+      els.imageApprovalStatus.textContent = `فشل الاعتماد؛ لم تُعدّل المسودة: ${error.message}`;
+      els.imageApprovalApply.disabled = !els.imageApprovalCheck.checked;
+    }
+  });
   els.imageUpload.addEventListener("click", () => els.imageFileInput.click());
   els.imageRefresh.addEventListener("click", () => refreshManagedImages());
   els.imageFileInput.addEventListener("change", async () => {
@@ -4056,7 +4887,7 @@ function createPanel({
       });
       selectedImages.delete(image.url);
     }
-    tour.setNodes(model.nodes, currentNodeId());
+    tour.setNodes(viewerSafeNodes(model), tour.getCurrentNode()?.id || model.nodes[0]?.id);
     persistFilmstripSettings(model.nodes, { filmstrip: model.getFilmstripSettings() });
     sceneFilmstrip.update({ immediate: true });
     render();
@@ -4081,11 +4912,11 @@ function createPanel({
       } else if (removeSceneId) {
         const inbound = model.inboundLinks(removeSceneId);
         const warning = inbound.length ? ` توجد ${inbound.length} نقطة انتقال تشير إليه وستُحذف.` : "";
-        if (!confirm(`إزالة المشهد من المسودة؟${warning} لن تُحذف ملفات الصور.`)) return;
+        if (!confirmRiskyAction(`إزالة المشهد من المسودة؟${warning} لن تُحذف ملفات الصور.`)) return;
         const wasCurrent = currentNodeId() === removeSceneId;
         if (!model.removeScene(removeSceneId)) return;
         const nextId = model.nodes[0].id;
-        tour.setNodes(model.nodes, wasCurrent ? nextId : currentNodeId());
+        tour.setNodes(viewerSafeNodes(model), wasCurrent ? nextId : currentNodeId());
         persistFilmstripSettings(model.nodes, { filmstrip: model.getFilmstripSettings() });
         sceneFilmstrip.update({ immediate: true });
         render();
@@ -4360,7 +5191,7 @@ function createPanel({
   els.link.addEventListener("change", () => {
     deletePending = null;
     pendingHotspotSelection = null;
-    selectedIndex = Number(els.link.value) || 0;
+    selectHotspot(els.link.value);
     render();
   });
 
@@ -4369,7 +5200,7 @@ function createPanel({
     if (!button) return;
     deletePending = null;
     pendingHotspotSelection = null;
-    selectedIndex = Number(button.dataset.hotspotIndex);
+    selectHotspot(Number(button.dataset.hotspotIndex));
     render();
   });
 
@@ -4404,7 +5235,7 @@ function createPanel({
       note("لا توجد نقطة صالحة يمكن تحديدها.");
       return;
     }
-    selectedIndex = nearest;
+    selectHotspot(nearest);
     render();
     note("تم تحديد أقرب نقطة إلى مركز العرض.");
   });
@@ -4449,10 +5280,10 @@ function createPanel({
       note("تعذّر تكرار نقطة انتقال غير صالحة.");
       return;
     }
-    selectedIndex = duplicateIndex;
+    selectHotspot(duplicateIndex, nodeId);
     pendingHotspotSelection = { nodeId, index: duplicateIndex };
     persistHotspots(model.nodes);
-    tour.updateNode({ id: nodeId, links: model.listLinks(nodeId) });
+    tour.updateNode({ id: nodeId, links: viewerSafeLinks(model, nodeId) });
     render();
     note("تم تكرار نقطة الانتقال وتحديد النسخة الجديدة.");
   }
@@ -4474,10 +5305,10 @@ function createPanel({
     );
     if (confirmed) {
       model.removeLink(nodeId, selectedIndex);
-      selectedIndex = -1;
+      selectHotspot(-1, nodeId);
       pendingHotspotSelection = null;
       persistHotspots(model.nodes);
-      tour.updateNode({ id: nodeId, links: model.listLinks(nodeId) });
+      tour.updateNode({ id: nodeId, links: viewerSafeLinks(model, nodeId) });
       render();
       note("حُذفت نقطة الانتقال فقط.");
     }
@@ -4505,7 +5336,7 @@ function createPanel({
     const updated = model.setLinkTarget(sourceNodeId, selectedIndex, targetNodeId);
     if (!updated) return;
     try {
-      tour.updateNode({ id: sourceNodeId, links: model.listLinks(sourceNodeId) });
+      tour.updateNode({ id: sourceNodeId, links: viewerSafeLinks(model, sourceNodeId) });
     } catch (error) {
       /* PSV 5 يمنع الروابط الذاتية في مصدر البيانات. لا نترك الموديل في
        * حالة لا يستطيع العارض تمثيلها حتى لو أكد المستخدم المحاولة. */
@@ -4687,13 +5518,14 @@ function createPanel({
   });
 
   tour.addEventListener("node-changed", () => {
+    cancelHotspotSceneDrag();
     deletePending = null;
     const nodeId = currentNodeId();
     if (pendingHotspotSelection?.nodeId === nodeId) {
-      selectedIndex = pendingHotspotSelection.index;
+      selectHotspot(pendingHotspotSelection.index, nodeId);
     } else if (nodeId !== selectedNodeId) {
       pendingHotspotSelection = null;
-      selectedIndex = 0;
+      selectHotspot(-1, nodeId);
     }
     selectedNodeId = nodeId;
     applySceneSettings(nodeId);
@@ -4732,7 +5564,7 @@ function createPanel({
 /* ---------------------------------------------------------------------------
  * نقطة الدخول
  * ------------------------------------------------------------------------- */
-export function initArrowEditor({
+export async function initArrowEditor({
   viewer,
   tour,
   nodes,
@@ -4742,7 +5574,10 @@ export function initArrowEditor({
   publishedConfig,
 }) {
   loadStyles();
-  const canonicalDraft = loadDraftConfiguration();
+  // The server draft is authoritative on the local editor. Falling back to
+  // browser storage preserves offline recovery without allowing an older
+  // browser-local copy to overwrite a newer server draft on page load.
+  const canonicalDraft = await loadServerDraftConfiguration() || loadDraftConfiguration();
   if (canonicalDraft) {
     applyDraftConfiguration(canonicalDraft, nodes, tourSettings);
   } else {
@@ -4776,9 +5611,7 @@ export function initArrowEditor({
   sceneFilmstrip.update({ immediate: true });
 
   const restorePersistedHotspots = () => {
-    for (const node of nodes) {
-      tour.updateNode({ id: node.id, links: model.listLinks(node.id) });
-    }
+    tour.setNodes(viewerSafeNodes(model), tour.getCurrentNode()?.id || model.nodes[0]?.id);
     panel.render();
   };
   if (viewer.state.ready) {

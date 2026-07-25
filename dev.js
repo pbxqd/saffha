@@ -3,12 +3,13 @@
  * No dependencies — plain Node. Run with `npm run dev`.
  */
 import http from "node:http";
-import { watch, existsSync } from "node:fs";
-import { readFile, readdir, mkdir, rename, rm, stat, writeFile, access } from "node:fs/promises";
+import { watch, existsSync, constants as fsConstants } from "node:fs";
+import { readFile, readdir, mkdir, rename, rm, stat, writeFile, access, copyFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "./build.js";
@@ -24,12 +25,18 @@ const BEIT_NHAR_8_SOURCE_IMAGES = path.join(BEIT_NHAR_8_IMAGE_ROOT, "panoramas")
 const BEIT_NHAR_8_THUMBNAILS = path.join(BEIT_NHAR_8_IMAGE_ROOT, "thumbnails");
 const BEIT_NHAR_8_TILES = path.join(BEIT_NHAR_8_IMAGE_ROOT, "tiles");
 const TILE_SIZE = 1024;
-const TILE_PROCESSING_VERSION = 1;
+const TILE_PROCESSING_VERSION = 3;
+const TILE_LEVEL_WIDTHS = [2048, 4096, 8192];
 const tileJobs = new Set();
 const MAX_PUBLISH_BYTES = 1024 * 1024;
 const MAX_IMAGE_UPLOAD_BYTES = 120 * 1024 * 1024;
+const APPROVAL_CONFIRMATION = "أوافق على اعتماد الصور ونسخها إلى مجلد الإنتاج";
 const execFileAsync = promisify(execFile);
 const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
+// وصول محرر LAN معطّل افتراضيًا. يُفعَّل صراحةً فقط في التطوير عبر BN8_LAN_EDITOR=1،
+// ويظل مقصورًا على عناوين IPv4 الخاصة الموثوقة مع التحقق من ترويسة Host والأصل.
+const LAN_EDITOR_ENABLED = process.env.BN8_LAN_EDITOR === "1";
+const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "0.0.0.0", "::1"];
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -51,6 +58,50 @@ await build();
 const isLoopback = (address = "") =>
   address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
 
+const stripV4Mapped = (address = "") => (address.startsWith("::ffff:") ? address.slice(7) : address);
+
+/** عنوان IPv4 خاص ضمن نطاقات RFC1918 فقط — يستبعد loopback وlink-local والعناوين العامة. */
+function isPrivateLanAddress(address = "") {
+  const ip = stripV4Mapped(String(address));
+  const match = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!match) return false;
+  const parts = match.slice(1).map(Number);
+  if (parts.some((part) => part > 255)) return false;
+  const [a, b] = parts;
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  return false;
+}
+
+/** عناوين IPv4 الخاصة النشطة على هذا الجهاز، مع تجاهل الواجهات الافتراضية/الجسور قدر الإمكان. */
+function activeLanIps() {
+  const found = [];
+  for (const [name, entries] of Object.entries(os.networkInterfaces())) {
+    for (const entry of entries || []) {
+      if (entry.family !== "IPv4" || entry.internal) continue;
+      if (!isPrivateLanAddress(entry.address)) continue;
+      if (/^(docker|br-|veth|vboxnet|vmnet|utun|tun|tap|zt|ham|llw|awdl|bridge)/i.test(name)) continue;
+      found.push({ name, address: entry.address });
+    }
+  }
+  // نُفضّل الواجهات الفيزيائية الشائعة (سلكية/لاسلكية) عند وجود عدة عناوين.
+  found.sort((x, y) => {
+    const rank = (n) => (/^(en|eth|wlan|wlp|enp|eno)/i.test(n) ? 0 : 1);
+    return rank(x.name) - rank(y.name);
+  });
+  return [...new Set(found.map((item) => item.address))];
+}
+
+/** يمنع إعادة ربط DNS: ترويسة Host يجب أن تكون localhost أو أحد عناوين LAN الخاصة بهذا الجهاز. */
+function hostHeaderAllowed(req) {
+  const host = req.headers.host;
+  if (!host) return false;
+  const name = host.replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
+  if (LOOPBACK_HOSTS.includes(name)) return true;
+  return isPrivateLanAddress(name) && activeLanIps().includes(name);
+}
+
 async function readJsonBody(req, maxBytes = MAX_PUBLISH_BYTES) {
   const chunks = [];
   let size = 0;
@@ -62,15 +113,22 @@ async function readJsonBody(req, maxBytes = MAX_PUBLISH_BYTES) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-function assertLocalEditorRequest(req, res) {
-  if (!isLoopback(req.socket.remoteAddress)) {
-    jsonResponse(res, 403, { ok: false, error: "Local editor only" });
+// السياسة الأمنية: loopback مسموح دائمًا. وصول LAN مسموح فقط للطلبات غير المدمّرة
+// حين يكون BN8_LAN_EDITOR=1 والعنوان IPv4 خاص وترويسة Host موثوقة. الإجراءات المدمّرة
+// (حذف الصور/البلاطات) والنشر تبقى مقصورة على loopback دائمًا بصرف النظر عن العلَم.
+function assertLocalEditorRequest(req, res, { destructive = false } = {}) {
+  const address = req.socket.remoteAddress;
+  const loopback = isLoopback(address);
+  const lanAllowed = !destructive && LAN_EDITOR_ENABLED && isPrivateLanAddress(address) && hostHeaderAllowed(req);
+  if (!loopback && !lanAllowed) {
+    jsonResponse(res, 403, { ok: false, error: destructive ? "Loopback required for this action" : "Local editor only" });
     return false;
   }
   const origin = req.headers.origin;
   if (!origin) return true;
   try {
-    if (!["localhost", "127.0.0.1", "0.0.0.0", "::1"].includes(new URL(origin).hostname)) {
+    const originHost = new URL(origin).hostname;
+    if (!(LOOPBACK_HOSTS.includes(originHost) || (lanAllowed && isPrivateLanAddress(originHost)))) {
       throw new Error();
     }
   } catch {
@@ -78,6 +136,24 @@ function assertLocalEditorRequest(req, res) {
     return false;
   }
   return true;
+}
+
+async function beitNhar8NetworkInfo(req, res) {
+  if (req.method !== "GET") {
+    jsonResponse(res, 405, { ok: false, error: "Method not allowed" });
+    return;
+  }
+  if (!assertLocalEditorRequest(req, res)) return;
+  const editorPath = "/beit-nhar-8/?edit=1";
+  const ips = activeLanIps();
+  jsonResponse(res, 200, {
+    ok: true,
+    port: Number(PORT),
+    localhostUrl: `http://localhost:${PORT}${editorPath}`,
+    lanUrls: ips.map((ip) => `http://${ip}:${PORT}${editorPath}`),
+    lanIps: ips,
+    lanApisEnabled: LAN_EDITOR_ENABLED,
+  });
 }
 
 const toPublicImageUrl = (file) =>
@@ -96,6 +172,8 @@ function thumbnailFileFor(sourceFile) {
   const relative = path.relative(BEIT_NHAR_8_IMAGE_ROOT, sourceFile);
   const parts = relative.split(path.sep);
   if (parts[0] === "test") return path.join(BEIT_NHAR_8_IMAGE_ROOT, "test", "thumbnails", `${path.parse(sourceFile).name}.jpg`);
+  const webp = path.join(BEIT_NHAR_8_THUMBNAILS, `${path.parse(sourceFile).name}.webp`);
+  if (existsSync(webp)) return webp;
   return path.join(BEIT_NHAR_8_THUMBNAILS, `${path.parse(sourceFile).name}.jpg`);
 }
 
@@ -118,17 +196,43 @@ async function sourceDigest(file) {
 }
 
 function tileLevels(width, height) {
-  const levels = [];
-  let levelWidth = Math.min(2048, width);
-  while (true) {
-    const levelHeight = Math.round(levelWidth / 2);
-    const columns = 2 ** Math.max(1, Math.ceil(Math.log2(levelWidth / TILE_SIZE)));
-    const rows = columns / 2;
-    levels.push({ level: levels.length, width: levelWidth, height: levelHeight, columns, rows });
-    if (levelWidth === width) break;
-    levelWidth = Math.min(width, levelWidth * 2);
+  return TILE_LEVEL_WIDTHS
+    .filter((levelWidth) => levelWidth <= width && levelWidth / 2 <= height)
+    .map((levelWidth, level) => {
+      const levelHeight = levelWidth / 2;
+      const columns = levelWidth / TILE_SIZE;
+      const rows = levelHeight / TILE_SIZE;
+      return {
+        level,
+        width: levelWidth,
+        height: levelHeight,
+        columns,
+        rows,
+        tileCount: columns * rows,
+        physicalTileWidth: TILE_SIZE,
+        physicalTileHeight: TILE_SIZE,
+      };
+    });
+}
+
+async function validateGeneratedTiles(versionDirectory, levels) {
+  for (const level of levels) {
+    const levelDirectory = path.join(versionDirectory, `level-${level.level}`);
+    const expected = new Set();
+    for (let row = 0; row < level.rows; row += 1) {
+      for (let col = 0; col < level.columns; col += 1) expected.add(`${col}-${row}.webp`);
+    }
+    const files = await readdir(levelDirectory);
+    if (files.length !== expected.size || files.some((file) => !expected.delete(file)) || expected.size) {
+      throw new Error(`Invalid generated tile coordinates for level ${level.level}`);
+    }
+    for (const file of files) {
+      const metadata = await sharp(path.join(levelDirectory, file)).metadata();
+      if (metadata.width !== TILE_SIZE || metadata.height !== TILE_SIZE) {
+        throw new Error(`Invalid generated tile dimensions for level ${level.level}/${file}`);
+      }
+    }
   }
-  return levels;
 }
 
 async function inspectTileSet(sceneId, panorama) {
@@ -147,23 +251,58 @@ async function inspectTileSet(sceneId, panorama) {
     return { status: "missing", sceneId, sourceWidth: metadata.width, sourceHeight: metadata.height };
   }
   const invalid = manifest.sceneId !== sceneId || manifest.sourcePath !== panorama ||
-    manifest.tileSize !== TILE_SIZE || !Array.isArray(manifest.levels) || !manifest.levels.length ||
+    manifest.preferredTileSize !== TILE_SIZE || !Array.isArray(manifest.levels) || !manifest.levels.length ||
     !validSceneId(sceneId) || !String(manifest.tileBasePath || "").startsWith(`/images/beit-nhar-8/tiles/${sceneId}/`);
-  if (invalid) return { status: "incomplete", sceneId, manifest, error: "Invalid tile manifest" };
+  if (invalid) {
+    return {
+      status: "incomplete", sceneId, manifest,
+      sourceWidth: metadata.width, sourceHeight: metadata.height,
+      error: "Invalid tile manifest",
+    };
+  }
   for (const level of manifest.levels) {
-    if (!Number.isInteger(level.columns) || !Number.isInteger(level.rows) || level.columns < 2 || level.rows < 1 ||
-        (level.columns & (level.columns - 1)) || (level.rows & (level.rows - 1))) {
-      return { status: "incomplete", sceneId, manifest, error: "Invalid tile dimensions" };
+    const expectedColumns = level.width / TILE_SIZE;
+    const expectedRows = level.height / TILE_SIZE;
+    if (!Number.isInteger(level.width) || !Number.isInteger(level.height) ||
+        level.width < 1 || level.height < 1 ||
+        !Number.isInteger(expectedColumns) || !Number.isInteger(expectedRows) ||
+        level.columns !== expectedColumns || level.rows !== expectedRows ||
+        level.columns !== level.rows * 2 ||
+        (level.columns & (level.columns - 1)) !== 0 || (level.rows & (level.rows - 1)) !== 0 ||
+        level.tileCount !== level.columns * level.rows ||
+        level.physicalTileWidth !== TILE_SIZE || level.physicalTileHeight !== TILE_SIZE) {
+      return {
+        status: "incomplete", sceneId, manifest,
+        sourceWidth: metadata.width, sourceHeight: metadata.height,
+        error: "Invalid tile dimensions",
+      };
     }
     for (let row = 0; row < level.rows; row += 1) for (let col = 0; col < level.columns; col += 1) {
-      try { await access(path.join(directory, `v-${manifest.version}`, `level-${level.level}`, `${col}-${row}.webp`)); }
-      catch { return { status: "incomplete", sceneId, manifest, error: `Missing tile level-${level.level}/${col}-${row}.webp` }; }
+      try { await access(path.join(directory, `v-${manifest.generationVersion}`, `level-${level.level}`, `${col}-${row}.webp`)); }
+      catch {
+        return {
+          status: "incomplete", sceneId, manifest,
+          sourceWidth: metadata.width, sourceHeight: metadata.height,
+          error: `Missing tile level-${level.level}/${col}-${row}.webp`,
+        };
+      }
     }
   }
   const hash = await sourceDigest(sourceFile);
-  const outdated = manifest.processingVersion !== TILE_PROCESSING_VERSION || manifest.sourceHash !== hash ||
-    manifest.sourceWidth !== metadata.width || manifest.sourceHeight !== metadata.height;
-  return { status: outdated ? "outdated" : "ready", sceneId, manifest };
+  const expectedLevels = tileLevels(metadata.width, metadata.height);
+  const expectedTotal = expectedLevels.reduce((sum, level) => sum + level.tileCount, 0);
+  const outdated = manifest.processingVersion !== TILE_PROCESSING_VERSION || manifest.sourceSha256 !== hash ||
+    manifest.sourceWidth !== metadata.width || manifest.sourceHeight !== metadata.height ||
+    manifest.totalTileCount !== expectedTotal ||
+    JSON.stringify(manifest.levels) !== JSON.stringify(expectedLevels);
+  return {
+    status: outdated ? "outdated" : "ready",
+    sceneId,
+    sourceWidth: metadata.width,
+    sourceHeight: metadata.height,
+    sourceHash: hash,
+    manifest,
+  };
 }
 
 async function generateTileSet(sceneId, panorama) {
@@ -178,32 +317,37 @@ async function generateTileSet(sceneId, panorama) {
     if (!metadata.width || !metadata.height) throw new Error("Corrupt or unreadable panorama");
     if (Math.abs(metadata.width / metadata.height - 2) > 0.01) throw new Error("Panorama must be a readable 2:1 equirectangular image");
     const previous = await inspectTileSet(sceneId, panorama).catch(() => null);
-    const version = Math.max(0, Number(previous?.manifest?.version) || 0) + 1;
+    const version = Math.max(
+      0,
+      Number(previous?.manifest?.generationVersion) || Number(previous?.manifest?.version) || 0,
+    ) + 1;
     const versionDirectory = path.join(tempDirectory, `v-${version}`);
     await mkdir(versionDirectory, { recursive: true });
     const previewWidth = Math.min(1024, metadata.width);
     await sharp(sourceFile).resize(previewWidth, Math.round(previewWidth / 2), { fit: "fill", withoutEnlargement: true })
       .webp({ quality: 72 }).toFile(path.join(versionDirectory, "preview.webp"));
     const levels = tileLevels(metadata.width, metadata.height);
+    if (!levels.length) throw new Error("Panorama is smaller than the minimum supported 2048×1024 tile level");
     for (const level of levels) {
       const levelDirectory = path.join(versionDirectory, `level-${level.level}`);
       await mkdir(levelDirectory, { recursive: true });
       const resized = await sharp(sourceFile).resize(level.width, level.height, { fit: "fill", withoutEnlargement: true }).toBuffer();
-      const tileWidth = level.width / level.columns;
-      const tileHeight = level.height / level.rows;
       for (let row = 0; row < level.rows; row += 1) for (let col = 0; col < level.columns; col += 1) {
-        const left = Math.round(col * tileWidth), top = Math.round(row * tileHeight);
-        const right = Math.round((col + 1) * tileWidth), bottom = Math.round((row + 1) * tileHeight);
-        await sharp(resized).extract({ left, top, width: right - left, height: bottom - top })
+        const left = col * TILE_SIZE, top = row * TILE_SIZE;
+        await sharp(resized).extract({ left, top, width: TILE_SIZE, height: TILE_SIZE })
           .webp({ quality: 86 }).toFile(path.join(levelDirectory, `${col}-${row}.webp`));
       }
     }
+    await validateGeneratedTiles(versionDirectory, levels);
     const tileBasePath = `/images/beit-nhar-8/tiles/${sceneId}/v-${version}`;
+    const sourceSha256 = await sourceDigest(sourceFile);
+    const totalTileCount = levels.reduce((sum, level) => sum + level.tileCount, 0);
     const manifest = {
       sceneId, sourcePath: panorama, sourceWidth: metadata.width, sourceHeight: metadata.height,
-      sourceHash: await sourceDigest(sourceFile), tileSize: TILE_SIZE, levels,
+      sourceSha256, preferredTileSize: TILE_SIZE, levels, totalTileCount,
       preview: `${tileBasePath}/preview.webp`, tileBasePath,
-      generatedAt: new Date().toISOString(), version, processingVersion: TILE_PROCESSING_VERSION,
+      generatedAt: new Date().toISOString(), generationVersion: version,
+      processingVersion: TILE_PROCESSING_VERSION,
     };
     await writeFile(path.join(tempDirectory, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx" });
     const backup = `${finalDirectory}.previous-${process.pid}-${Date.now()}`;
@@ -221,9 +365,13 @@ async function generateTileSet(sceneId, panorama) {
 async function ensureThumbnail(sourceFile) {
   const thumbnailFile = thumbnailFileFor(sourceFile);
   await mkdir(path.dirname(thumbnailFile), { recursive: true });
-  const temp = path.join(path.dirname(thumbnailFile), `.${path.basename(thumbnailFile)}.${process.pid}.${Date.now()}.jpg`);
+  const temp = path.join(path.dirname(thumbnailFile), `.${path.basename(thumbnailFile)}.${process.pid}.${Date.now()}${path.extname(thumbnailFile)}`);
   try {
-    await execFileAsync("/usr/bin/sips", ["-s", "format", "jpeg", "-Z", "320", sourceFile, "--out", temp]);
+    if (path.extname(thumbnailFile).toLowerCase() === ".webp") {
+      await sharp(sourceFile, { failOn: "error" }).resize(320, 160, { fit: "fill" }).webp({ quality: 86 }).toFile(temp);
+    } else {
+      await execFileAsync("/usr/bin/sips", ["-s", "format", "jpeg", "-Z", "320", sourceFile, "--out", temp]);
+    }
     await rename(temp, thumbnailFile);
   } catch (error) {
     await rm(temp, { force: true });
@@ -322,6 +470,171 @@ async function uniqueUploadFile(filename, extension) {
   throw new Error("Could not allocate a unique filename");
 }
 
+async function productionPanoramas() {
+  await mkdir(BEIT_NHAR_8_SOURCE_IMAGES, { recursive: true });
+  const records = [];
+  for (const entry of await readdir(BEIT_NHAR_8_SOURCE_IMAGES, { withFileTypes: true })) {
+    if (!entry.isFile() || !IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) continue;
+    const file = path.join(BEIT_NHAR_8_SOURCE_IMAGES, entry.name);
+    records.push({ file, name: entry.name, url: toPublicImageUrl(file), sha256: await sourceDigest(file) });
+  }
+  return records;
+}
+
+function approvalNameMatch(sceneId, filename) {
+  const escaped = sceneId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${escaped}__(\\d{3})\\.[^.]+$`, "i").exec(filename);
+}
+
+async function buildImageApprovalPlan(config) {
+  if (!config || !Array.isArray(config.scenes) || !config.scenes.length) throw new Error("Invalid draft configuration");
+  const production = await productionPanoramas();
+  const byHash = new Map(production.map((record) => [record.sha256, record]));
+  const reserved = new Set(production.map((record) => record.name.toLowerCase()));
+  const plan = [];
+  for (const scene of config.scenes) {
+    if (!validSceneId(scene.id)) throw new Error(`Invalid scene ID: ${scene.id}`);
+    const sourceFile = resolveImageUrl(scene.panorama);
+    const sourceStats = await stat(sourceFile).catch(() => null);
+    if (!sourceStats?.isFile()) throw new Error(`${scene.id}: panorama source is missing`);
+    const sourceSha256 = await sourceDigest(sourceFile);
+    const metadata = await imageMetadata(sourceFile);
+    if (!metadata.equirectangular) throw new Error(`${scene.id}: panorama must be 2:1`);
+    const extension = path.extname(sourceFile).toLowerCase() === ".jpeg" ? ".jpg" : path.extname(sourceFile).toLowerCase();
+    let target = byHash.get(sourceSha256);
+    let decision = target ? "duplicate-reuse" : "copy";
+    if (scene.id === "scene-1" && sourceSha256 === "2dc675e8d7e91fc6426558abcda0d4f86420800dbfb013fbd201973e413bb2ad") {
+      const preferred = production.find((record) => record.name === "IMG_20260621_184946_00_033.jpg" && record.sha256 === sourceSha256);
+      if (!preferred) throw new Error("scene-1 approved production panorama is missing or changed");
+      target = preferred;
+      decision = scene.panorama === preferred.url ? "already-approved" : "duplicate-reuse";
+    }
+    if (!target) {
+      const occupiedNumbers = new Set(production
+        .map((record) => approvalNameMatch(scene.id, record.name)?.[1])
+        .filter(Boolean)
+        .map(Number));
+      let number = 1;
+      while (occupiedNumbers.has(number) || reserved.has(`${scene.id}__${String(number).padStart(3, "0")}${extension}`.toLowerCase())) number += 1;
+      if (number > 999) throw new Error(`${scene.id}: no production number is available`);
+      const name = `${scene.id}__${String(number).padStart(3, "0")}${extension}`;
+      const file = path.join(BEIT_NHAR_8_SOURCE_IMAGES, name);
+      target = { file, name, url: toPublicImageUrl(file), sha256: sourceSha256 };
+      reserved.add(name.toLowerCase());
+    }
+    const targetBase = path.parse(target.name).name;
+    const thumbnailFile = path.join(BEIT_NHAR_8_THUMBNAILS, `${targetBase}.webp`);
+    const alreadyApproved = scene.panorama === target.url && scene.thumbnail === toPublicImageUrl(thumbnailFile);
+    plan.push({
+      sceneId: scene.id,
+      sceneName: scene.name,
+      sourcePath: scene.panorama,
+      sourceSha256,
+      sourceBytes: sourceStats.size,
+      sourceWidth: metadata.width,
+      sourceHeight: metadata.height,
+      productionPath: target.url,
+      productionFilename: target.name,
+      thumbnailPath: toPublicImageUrl(thumbnailFile),
+      decision: alreadyApproved ? "already-approved" : decision,
+      copyRequired: !existsSync(target.file),
+      targetFile: target.file,
+      thumbnailFile,
+      thumbnailSourcePath: scene.thumbnail,
+    });
+  }
+  return plan;
+}
+
+function publicApprovalPlan(plan) {
+  return plan.map(({ targetFile, thumbnailFile, thumbnailSourcePath, ...record }) => record);
+}
+
+async function createApprovalThumbnail(record) {
+  if (existsSync(record.thumbnailFile)) return;
+  let input;
+  try {
+    input = resolveImageUrl(record.thumbnailSourcePath);
+    if (!(await stat(input).catch(() => null))?.isFile()) input = record.targetFile;
+  } catch {
+    input = record.targetFile;
+  }
+  await mkdir(path.dirname(record.thumbnailFile), { recursive: true });
+  const temp = `${record.thumbnailFile}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    await sharp(input, { failOn: "error" }).resize(320, 160, { fit: "fill" }).webp({ quality: 86 }).toFile(temp);
+    const metadata = await sharp(temp).metadata();
+    if (metadata.width !== 320 || metadata.height !== 160 || metadata.format !== "webp") {
+      throw new Error("Generated production thumbnail is invalid");
+    }
+    await rename(temp, record.thumbnailFile);
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+async function applyImageApproval(config, suppliedPlan) {
+  const plan = await buildImageApprovalPlan(config);
+  if (JSON.stringify(publicApprovalPlan(plan)) !== JSON.stringify(suppliedPlan)) {
+    throw new Error("Approval preview is stale; review the refreshed plan");
+  }
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const recoveryDirectory = path.join(root, ".local-data", "beit-nhar-8-approvals", timestamp);
+  await mkdir(recoveryDirectory, { recursive: true });
+  await copyFile(BEIT_NHAR_8_DRAFT, path.join(recoveryDirectory, "beit-nhar-8-draft.json"));
+  await copyFile(BEIT_NHAR_8_CONFIG, path.join(recoveryDirectory, "tour-config.json"));
+  for (const record of plan) {
+    if (record.copyRequired) {
+      await copyFile(resolveImageUrl(record.sourcePath), record.targetFile, fsConstants.COPYFILE_EXCL);
+      if (await sourceDigest(record.targetFile) !== record.sourceSha256) throw new Error(`${record.sceneId}: copied panorama hash mismatch`);
+    } else if (await sourceDigest(record.targetFile) !== record.sourceSha256) {
+      throw new Error(`${record.sceneId}: production panorama conflict`);
+    }
+    await createApprovalThumbnail(record);
+  }
+  const approved = JSON.parse(JSON.stringify(config));
+  for (const scene of approved.scenes) {
+    const record = plan.find((item) => item.sceneId === scene.id);
+    scene.panorama = record.productionPath;
+    scene.thumbnail = record.thumbnailPath;
+    if (scene.id === "scene-1") {
+      const manifestFile = path.join(BEIT_NHAR_8_TILES, scene.id, "manifest.json");
+      const manifest = JSON.parse(await readFile(manifestFile, "utf8"));
+      if (manifest.sourcePath !== record.productionPath || manifest.sourceSha256 !== record.sourceSha256 ||
+          manifest.generationVersion !== 4 || manifest.totalTileCount !== 42) {
+        throw new Error("scene-1 active v4 tile manifest does not match the approved panorama");
+      }
+      scene.tiles = {
+        ...(scene.tiles || {}),
+        required: false,
+        version: manifest.generationVersion,
+        manifest: `/images/beit-nhar-8/tiles/${scene.id}/manifest.json`,
+        sourceHash: manifest.sourceSha256,
+      };
+    }
+  }
+  await atomicWrite(BEIT_NHAR_8_DRAFT, `${JSON.stringify(approved, null, 2)}\n`);
+  return { approved, plan: publicApprovalPlan(plan), recoveryPath: path.relative(root, recoveryDirectory) };
+}
+
+async function manageImageApproval(req, res, action) {
+  if (!assertLocalEditorRequest(req, res, { destructive: action === "apply" })) return;
+  if (req.method !== "POST") return jsonResponse(res, 405, { ok: false, error: "Method not allowed" });
+  try {
+    const body = await readJsonBody(req);
+    if (action === "preview") {
+      return jsonResponse(res, 200, { ok: true, confirmationText: APPROVAL_CONFIRMATION, plan: publicApprovalPlan(await buildImageApprovalPlan(body.config)) });
+    }
+    if (body.confirmation !== APPROVAL_CONFIRMATION || body.confirmed !== true) throw new Error("Explicit approval confirmation is required");
+    const result = await applyImageApproval(body.config, body.plan);
+    await queueBuild();
+    return jsonResponse(res, 200, { ok: true, ...result });
+  } catch (error) {
+    return jsonResponse(res, 400, { ok: false, error: error.message });
+  }
+}
+
 async function validatePublishedAssets(config) {
   const missing = [];
   for (const scene of config.scenes) {
@@ -342,7 +655,7 @@ async function validatePublishedAssets(config) {
 }
 
 async function manageBeitNhar8Tiles(req, res, action) {
-  if (!assertLocalEditorRequest(req, res)) return;
+  if (!assertLocalEditorRequest(req, res, { destructive: action === "delete" })) return;
   try {
     const body = req.method === "POST" ? await readJsonBody(req) : {};
     if (action === "status" && req.method === "POST") {
@@ -386,7 +699,7 @@ async function manageBeitNhar8Tiles(req, res, action) {
 }
 
 async function manageBeitNhar8Images(req, res, action) {
-  if (!assertLocalEditorRequest(req, res)) return;
+  if (!assertLocalEditorRequest(req, res, { destructive: action === "delete" })) return;
   try {
     if (action === "scan" && req.method === "GET") {
       jsonResponse(res, 200, {
@@ -572,19 +885,34 @@ async function publishBeitNhar8(req, res) {
 }
 
 async function saveBeitNhar8Draft(req, res) {
-  if (req.method !== "POST") return jsonResponse(res, 405, { ok: false, error: "Method not allowed" });
   if (!assertLocalEditorRequest(req, res)) return;
+  if (req.method === "GET") {
+    try {
+      const config = JSON.parse(await readFile(BEIT_NHAR_8_DRAFT, "utf8"));
+      return jsonResponse(res, 200, { ok: true, config });
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        return jsonResponse(res, 404, { ok: false, error: "No server draft" });
+      }
+      return jsonResponse(res, 500, { ok: false, error: error.message });
+    }
+  }
+  if (req.method !== "POST") return jsonResponse(res, 405, { ok: false, error: "Method not allowed" });
   if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
     return jsonResponse(res, 415, { ok: false, error: "Expected application/json" });
   }
   try {
     const config = await readJsonBody(req);
-    const validation = validateTourConfiguration(config);
-    if (!validation.valid) {
-      return jsonResponse(res, 422, { ok: false, error: validation.errors[0], details: validation.errors });
+    if (!config || typeof config !== "object" || !Array.isArray(config.scenes) || !config.tourSettings) {
+      return jsonResponse(res, 400, { ok: false, error: "Invalid draft container" });
     }
+    const validation = validateTourConfiguration(config);
     await atomicWrite(BEIT_NHAR_8_DRAFT, `${JSON.stringify(config, null, 2)}\n`);
-    jsonResponse(res, 200, { ok: true });
+    jsonResponse(res, 200, {
+      ok: true,
+      validForPublish: validation.valid,
+      publishErrors: validation.errors,
+    });
   } catch (error) {
     jsonResponse(res, error instanceof SyntaxError ? 400 : 500, { ok: false, error: error.message });
   }
@@ -613,11 +941,35 @@ async function rebuildSafely() {
   }
 }
 
+// Paths under public/ whose changes must NOT trigger a dist rebuild.
+// - images/beit-nhar-8/tiles/ : the immutable tile tree; tile endpoints call
+//   queueBuild() explicitly once per generation instead.
+// - the generated Beit Nhar 8 bundle outputs : an explicit `npm run build`
+//   rewrites and prunes these while it also copies public/ into dist/. If the
+//   watcher reacted to those writes it would launch a second, concurrent
+//   dist rebuild that races the build's own rm/cp (ENOENT, partial chunk tree).
+//   The explicit build is the single safe sync path for these files.
+const IGNORED_PUBLIC_REBUILD_PREFIXES = [
+  "images/beit-nhar-8/tiles/",
+  "beit-nhar-8/chunks/",
+];
+const IGNORED_PUBLIC_REBUILD_FILES = new Set([
+  "beit-nhar-8/viewer.js",
+  "beit-nhar-8/viewer.css",
+  "beit-nhar-8/arrow-editor.css",
+]);
+
+function isIgnoredPublicChange(filename) {
+  const normalized = String(filename || "").split(path.sep).join("/");
+  if (IGNORED_PUBLIC_REBUILD_FILES.has(normalized)) return true;
+  return IGNORED_PUBLIC_REBUILD_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
+
 for (const dir of ["data", "src", "public"]) {
   const full = path.join(root, dir);
   if (!existsSync(full)) continue;
   watch(full, { recursive: true }, (_event, filename) => {
-    if (dir === "public" && String(filename || "").split(path.sep).join("/").startsWith("images/beit-nhar-8/tiles/")) return;
+    if (dir === "public" && isIgnoredPublicChange(filename)) return;
     clearTimeout(timer);
     timer = setTimeout(rebuildSafely, 100);
   });
@@ -640,9 +992,18 @@ http
         await saveBeitNhar8Draft(req, res);
         return;
       }
+      if (url.pathname === "/__beit-nhar-8/network-info") {
+        await beitNhar8NetworkInfo(req, res);
+        return;
+      }
       const imageAction = url.pathname.match(/^\/__beit-nhar-8\/images\/(scan|upload|process|delete|thumbnail)$/)?.[1];
       if (imageAction) {
         await manageBeitNhar8Images(req, res, imageAction);
+        return;
+      }
+      const approvalAction = url.pathname.match(/^\/__beit-nhar-8\/images\/approval\/(preview|apply)$/)?.[1];
+      if (approvalAction) {
+        await manageImageApproval(req, res, approvalAction);
         return;
       }
       const tileAction = url.pathname.match(/^\/__beit-nhar-8\/tiles\/(status|generate|generate-all|delete)$/)?.[1];
@@ -673,5 +1034,16 @@ http
   })
   .listen(PORT,"0.0.0.0", () => {
     console.log(`\nSaffha dev server → http://localhost:${PORT}`);
-    console.log(`Al Reem Chalet    → http://localhost:${PORT}/al-reem-chalet/\n`);
+    console.log(`Al Reem Chalet    → http://localhost:${PORT}/al-reem-chalet/`);
+    if (LAN_EDITOR_ENABLED) {
+      const ips = activeLanIps();
+      if (ips.length) {
+        console.log(`\nLAN editor (trusted local network only, BN8_LAN_EDITOR=1):`);
+        for (const ip of ips) console.log(`  http://${ip}:${PORT}/beit-nhar-8/?edit=1`);
+        console.log("  Destructive/publish endpoints stay loopback-only.");
+      } else {
+        console.log("\nLAN editor enabled but no reachable private LAN address was found.");
+      }
+    }
+    console.log("");
   });
