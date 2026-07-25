@@ -14,6 +14,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "./build.js";
 import { analyzeTourConfiguration, validateTourConfiguration } from "./src/beit-nhar-8/tour-config.js";
+import {
+  createLanNetworkInfo,
+  discoverLanAddresses,
+  isPrivateLanIpv4,
+} from "./src/beit-nhar-8/lan-network.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(root, "dist");
@@ -61,36 +66,11 @@ const isLoopback = (address = "") =>
 const stripV4Mapped = (address = "") => (address.startsWith("::ffff:") ? address.slice(7) : address);
 
 /** عنوان IPv4 خاص ضمن نطاقات RFC1918 فقط — يستبعد loopback وlink-local والعناوين العامة. */
-function isPrivateLanAddress(address = "") {
-  const ip = stripV4Mapped(String(address));
-  const match = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (!match) return false;
-  const parts = match.slice(1).map(Number);
-  if (parts.some((part) => part > 255)) return false;
-  const [a, b] = parts;
-  if (a === 10) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  return false;
-}
+const isPrivateLanAddress = (address = "") => isPrivateLanIpv4(stripV4Mapped(String(address)));
 
 /** عناوين IPv4 الخاصة النشطة على هذا الجهاز، مع تجاهل الواجهات الافتراضية/الجسور قدر الإمكان. */
 function activeLanIps() {
-  const found = [];
-  for (const [name, entries] of Object.entries(os.networkInterfaces())) {
-    for (const entry of entries || []) {
-      if (entry.family !== "IPv4" || entry.internal) continue;
-      if (!isPrivateLanAddress(entry.address)) continue;
-      if (/^(docker|br-|veth|vboxnet|vmnet|utun|tun|tap|zt|ham|llw|awdl|bridge)/i.test(name)) continue;
-      found.push({ name, address: entry.address });
-    }
-  }
-  // نُفضّل الواجهات الفيزيائية الشائعة (سلكية/لاسلكية) عند وجود عدة عناوين.
-  found.sort((x, y) => {
-    const rank = (n) => (/^(en|eth|wlan|wlp|enp|eno)/i.test(n) ? 0 : 1);
-    return rank(x.name) - rank(y.name);
-  });
-  return [...new Set(found.map((item) => item.address))];
+  return discoverLanAddresses(os.networkInterfaces()).map(({ address }) => address);
 }
 
 /** يمنع إعادة ربط DNS: ترويسة Host يجب أن تكون localhost أو أحد عناوين LAN الخاصة بهذا الجهاز. */
@@ -144,15 +124,13 @@ async function beitNhar8NetworkInfo(req, res) {
     return;
   }
   if (!assertLocalEditorRequest(req, res)) return;
-  const editorPath = "/beit-nhar-8/?edit=1";
-  const ips = activeLanIps();
   jsonResponse(res, 200, {
     ok: true,
-    port: Number(PORT),
-    localhostUrl: `http://localhost:${PORT}${editorPath}`,
-    lanUrls: ips.map((ip) => `http://${ip}:${PORT}${editorPath}`),
-    lanIps: ips,
-    lanApisEnabled: LAN_EDITOR_ENABLED,
+    ...createLanNetworkInfo({
+      networkInterfaces: os.networkInterfaces(),
+      port: PORT,
+      lanEditorEnabled: LAN_EDITOR_ENABLED,
+    }),
   });
 }
 

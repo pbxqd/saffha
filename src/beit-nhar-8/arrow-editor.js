@@ -1,4 +1,5 @@
 import qrcode from "qrcode-generator";
+import { copyLanUrl, selectLanAddress } from "./lan-network.js";
 import {
   analyzeTourConfiguration,
   cloneTourConfiguration,
@@ -17,7 +18,7 @@ const isPrivateLanHostname = (hostname = location.hostname) =>
 const isLocalEditorHostname = (hostname = location.hostname) =>
   isLoopbackHostname(hostname) || isPrivateLanHostname(hostname);
 
-function buildQrSvg(text) {
+export function buildQrSvg(text) {
   const qr = qrcode(0, "M");
   qr.addData(text);
   qr.make();
@@ -1167,7 +1168,7 @@ function createPanel({
           <button type="button" data-ae="download-backup">تنزيل نسخة احتياطية</button>
           <button type="button" data-ae="import-backup">استيراد نسخة احتياطية</button>
           <input type="file" data-ae="import-file" accept="application/json,.json" hidden>
-          <button type="button" data-ae="open-network">فتح على جهاز آخر</button>
+          <button type="button" data-ae="open-network">فتح على الهاتف · رمز QR</button>
           <button type="button" class="ae-publish-button" data-ae="publish">نشر التغييرات</button>
           <button type="button" class="ae-button--danger" data-ae="restore-published">استعادة النسخة المنشورة</button>
         </div>
@@ -1539,14 +1540,15 @@ function createPanel({
       </div>
       <p class="ae-image-status" data-ae="image-approval-status" role="status"></p>
     </section>
-    <section class="ae-workspace" data-workspace="network" role="dialog" aria-modal="true" aria-labelledby="ae-network-workspace-title" tabindex="-1" hidden>
-      <header><div><h2 id="ae-network-workspace-title">فتح على جهاز آخر</h2><p>افتح المحرر من جهاز آخر على الشبكة المحلية نفسها فقط.</p></div><button type="button" data-workspace-close aria-label="إغلاق نافذة الشبكة">إغلاق</button></header>
+    <section class="ae-workspace ae-network-workspace" data-workspace="network" role="dialog" aria-modal="true" aria-labelledby="ae-network-workspace-title" tabindex="-1" hidden>
+      <header><div><h2 id="ae-network-workspace-title">فتح على الهاتف · رمز QR</h2><p>مشاركة محلية آمنة بين الأجهزة المتصلة بالشبكة نفسها.</p></div><button type="button" data-workspace-close aria-label="إغلاق نافذة الشبكة">إغلاق</button></header>
       <div class="ae-import-preview ae-network-body" data-ae="network-body" role="region" aria-label="معلومات وصول الشبكة المحلية"></div>
       <div class="ae-actions ae-import-actions">
         <button type="button" data-ae="network-copy" disabled>نسخ الرابط</button>
         <button type="button" data-ae="network-refresh">تحديث معلومات الشبكة</button>
         <button type="button" data-ae="network-close">إغلاق</button>
       </div>
+      <p class="ae-network-status" data-ae="network-status" role="status" aria-live="polite"></p>
     </section>`;
   document.body.appendChild(workspaceLayer);
 
@@ -1616,6 +1618,7 @@ function createPanel({
     networkCopy: $("network-copy"),
     networkRefresh: $("network-refresh"),
     networkClose: $("network-close"),
+    networkStatus: $("network-status"),
     validationSummary: $("validation-summary"),
     validationResults: $("validation-results"),
     connectivityPanels: $("connectivity-panels"),
@@ -3514,9 +3517,27 @@ function createPanel({
    * شيئًا لأي خدمة خارجية. لا يظهر إطلاقًا في وضع الزائر (المحرر لا يُحمّل أصلًا). */
   let currentLanUrl = null;
 
+  function renderSelectedNetworkAddress(info, index) {
+    const addresses = Array.isArray(info.addresses) ? info.addresses : [];
+    const selected = selectLanAddress(addresses, index);
+    currentLanUrl = selected?.url || null;
+    els.networkCopy.disabled = !currentLanUrl;
+    const selectedPanel = els.networkBody.querySelector('[data-ae="network-selected"]');
+    if (!selectedPanel) return;
+    selectedPanel.innerHTML = currentLanUrl
+      ? `<div class="ae-import-row"><span>عنوان LAN</span><b>${escapeHtml(selected.address)}</b></div>
+         <div class="ae-import-row"><span>الرابط الكامل للهاتف</span><b dir="ltr">${escapeHtml(currentLanUrl)}</b></div>
+         <div class="ae-network-qr" data-qr-url="${escapeHtml(currentLanUrl)}">${buildQrSvg(currentLanUrl)}</div>
+         <p class="ae-network-qr-caption"><a href="${escapeHtml(currentLanUrl)}" rel="noopener">${escapeHtml(currentLanUrl)}</a></p>
+         <p class="ae-network-ready">الرابط جاهز</p>`
+      : `<p class="ae-import-block">تعذر اكتشاف عنوان الشبكة</p>`;
+    els.networkStatus.textContent = currentLanUrl ? "الرابط جاهز" : "تعذر اكتشاف عنوان الشبكة";
+  }
+
   async function renderNetworkInfo() {
     currentLanUrl = null;
     els.networkCopy.disabled = true;
+    els.networkStatus.textContent = "";
     els.networkBody.innerHTML = `<p class="ae-hint">جارٍ جلب معلومات الشبكة…</p>`;
     let info;
     try {
@@ -3524,33 +3545,28 @@ function createPanel({
       info = await response.json();
       if (!response.ok || !info.ok) throw new Error(info.error || `HTTP ${response.status}`);
     } catch {
-      els.networkBody.innerHTML = `<p class="ae-import-block">تعذّر جلب معلومات الشبكة المحلية.</p>`;
+      els.networkBody.innerHTML = `<p class="ae-import-block">تعذر اكتشاف عنوان الشبكة</p>`;
+      els.networkStatus.textContent = "تعذر اكتشاف عنوان الشبكة";
       return;
     }
-    const lanUrls = Array.isArray(info.lanUrls) ? info.lanUrls : [];
-    const lanIps = Array.isArray(info.lanIps) ? info.lanIps : [];
-    currentLanUrl = lanUrls[0] || null;
+    const addresses = Array.isArray(info.addresses) ? info.addresses : [];
     const row = (label, value) => `<div class="ae-import-row"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`;
-    const qrBlock = currentLanUrl
-      ? `<div class="ae-network-qr">${buildQrSvg(currentLanUrl)}</div>
-         <p class="ae-network-qr-caption"><a href="${escapeHtml(currentLanUrl)}" rel="noopener">${escapeHtml(currentLanUrl)}</a></p>`
-      : "";
     els.networkBody.innerHTML = `
-      ${row("الرابط المحلي", info.localhostUrl)}
-      ${currentLanUrl ? row("رابط الشبكة المحلية", currentLanUrl) : ""}
-      ${lanUrls.slice(1).map((url) => row("رابط شبكة إضافي", url)).join("")}
-      ${row("عنوان IP", lanIps[0] || "—")}
-      ${lanIps.slice(1).map((ip) => row("عنوان IP إضافي", ip)).join("")}
+      ${row("رابط الصفحة الحالي", location.href)}
+      ${row("المضيف", String(info.bindHost || "—"))}
       ${row("المنفذ", String(info.port))}
-      ${qrBlock}
-      <p class="ae-network-notice">${currentLanUrl
-        ? "يعمل هذا الرابط فقط للأجهزة المتصلة بالشبكة المحلية نفسها."
-        : "لم يتم العثور على عنوان شبكة محلية يمكن الوصول إليه."}</p>
-      ${currentLanUrl && !info.lanApisEnabled
-        ? `<p class="ae-hint">حفظ المسودة والصور والبلاطات عبر الشبكة المحلية معطّل. شغّل الخادم بـ <code>BN8_LAN_EDITOR=1</code> لتفعيلها. يبقى النشر والحذف على الجهاز المضيف فقط.</p>`
-        : ""}
+      ${addresses.length > 1 ? `<label class="ae-network-selector"><span>اختر عنوان الشبكة</span><select data-ae="network-address">${addresses.map((item, index) =>
+        `<option value="${index}">${escapeHtml(item.name)} · ${escapeHtml(item.address)}</option>`).join("")}</select></label>` : ""}
+      <div data-ae="network-selected"></div>
+      <p class="ae-network-notice">الهاتف والجهاز يجب أن يكونا على نفس الشبكة</p>
+      ${!info.lanEditorEnabled
+        ? `<div class="ae-network-command"><b>شغّل الخادم بوضع LAN</b><code dir="ltr">${escapeHtml(info.lanCommand || "BN8_LAN_EDITOR=1 npm run dev")}</code></div>`
+        : `<p class="ae-network-safe">وضع LAN نشط. تبقى عمليات النشر والحذف متاحة من الجهاز المضيف فقط.</p>`}
     `;
-    els.networkCopy.disabled = !currentLanUrl;
+    renderSelectedNetworkAddress(info, 0);
+    els.networkBody.querySelector('[data-ae="network-address"]')?.addEventListener("change", (event) => {
+      renderSelectedNetworkAddress(info, Number(event.currentTarget.value));
+    });
   }
 
   els.openNetwork.addEventListener("click", (event) => openWorkspace("network", event.currentTarget));
@@ -3558,25 +3574,9 @@ function createPanel({
   els.networkClose.addEventListener("click", () => closeWorkspace());
   els.networkCopy.addEventListener("click", async () => {
     if (!currentLanUrl) return;
-    try {
-      await navigator.clipboard.writeText(currentLanUrl);
-      note("تم نسخ الرابط");
-    } catch {
-      try {
-        const field = document.createElement("textarea");
-        field.value = currentLanUrl;
-        field.setAttribute("readonly", "");
-        field.style.position = "fixed";
-        field.style.opacity = "0";
-        document.body.appendChild(field);
-        field.select();
-        const copied = document.execCommand("copy");
-        field.remove();
-        note(copied ? "تم نسخ الرابط" : "تعذّر نسخ الرابط. انسخه يدويًا.");
-      } catch {
-        note("تعذّر نسخ الرابط. انسخه يدويًا.");
-      }
-    }
+    const copied = await copyLanUrl(currentLanUrl, navigator.clipboard, document);
+    els.networkStatus.textContent = copied ? "تم نسخ الرابط" : "تعذّر نسخ الرابط. انسخه يدويًا.";
+    note(els.networkStatus.textContent);
   });
 
   const analysisClick = (event) => {

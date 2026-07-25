@@ -1792,17 +1792,36 @@ body.ae-workspace-open { overflow: hidden; }
   padding: 12px 16px;
   border-top: 1px solid rgba(255, 255, 255, 0.12);
 }
+.ae-network-workspace {
+  width: min(560px, calc(100vw - 32px));
+  height: min(760px, calc(100vh - 32px));
+}
 .ae-network-qr {
   align-self: center;
-  width: min(260px, 60vw);
+  width: min(280px, 72vw);
   padding: 12px;
   background: #ffffff;
   border-radius: 10px;
   margin-top: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
 }
 .ae-network-qr svg { display: block; width: 100%; height: auto; }
 .ae-network-qr-caption { text-align: center; margin: 8px 0 0; word-break: break-all; font-size: 13px; }
 .ae-network-qr-caption a { color: var(--ae-ws-text); }
+.ae-network-selector {
+  display: grid;
+  gap: 5px;
+  margin-top: 4px;
+  color: var(--ae-ws-muted);
+  font-size: 13px;
+}
+.ae-network-selector select { width: 100%; padding: 6px 9px; direction: ltr; }
+.ae-network-ready, .ae-network-safe {
+  margin: 7px 0 0;
+  color: #9ee9b8;
+  text-align: center;
+  font-weight: 700;
+}
 .ae-network-notice {
   margin: 10px 0 0;
   padding: 8px 10px;
@@ -1812,11 +1831,51 @@ body.ae-workspace-open { overflow: hidden; }
   color: #e9b26a;
   font-size: 13px;
 }
+.ae-network-command {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid rgba(255, 210, 122, 0.45);
+  border-radius: 7px;
+  background: rgba(255, 210, 122, 0.08);
+  color: #ffd27a;
+}
+.ae-network-command code {
+  overflow-x: auto;
+  padding: 7px 9px;
+  white-space: nowrap;
+  background: rgba(0, 0, 0, 0.24);
+  color: #fff;
+  user-select: all;
+}
+.ae-network-status {
+  min-height: 20px;
+  margin: 0;
+  padding: 0 16px 10px;
+  color: #9ee9b8;
+  text-align: center;
+  font-size: 12px;
+}
 .ae-network-body code {
   padding: 1px 5px;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.1);
   font-size: 12px;
+}
+@media (max-width: 560px) {
+  .ae-workspace-layer { padding: 8px; }
+  .ae-network-workspace {
+    width: calc(100vw - 16px);
+    height: calc(100vh - 16px);
+    border-radius: 10px;
+  }
+  .ae-network-workspace > header { align-items: flex-start; padding: 10px 12px; }
+  .ae-network-workspace > header h2 { font-size: 16px; }
+  .ae-network-body { padding: 10px 12px; }
+  .ae-network-body .ae-import-row { display: grid; gap: 3px; }
+  .ae-network-body .ae-import-row > b { overflow-wrap: anywhere; }
+  .ae-network-workspace .ae-import-actions { flex-wrap: wrap; padding: 10px 12px; }
+  .ae-network-workspace .ae-import-actions button { flex: 1 1 130px; }
 }
 .ae-workspace button, .ae-workspace select, .ae-workspace input {
   min-height: 34px;

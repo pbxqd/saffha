@@ -1697,6 +1697,36 @@ var require_qrcode = __commonJS({
 
 // src/beit-nhar-8/arrow-editor.js
 var import_qrcode_generator = __toESM(require_qrcode(), 1);
+
+// src/beit-nhar-8/lan-network.js
+function selectLanAddress(addresses, index = 0) {
+  if (!Array.isArray(addresses) || addresses.length === 0) return null;
+  const selectedIndex = Number.isInteger(index) && index >= 0 && index < addresses.length ? index : 0;
+  return addresses[selectedIndex];
+}
+async function copyLanUrl(text, clipboard, documentRef) {
+  try {
+    await clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const field = documentRef.createElement("textarea");
+      field.value = text;
+      field.setAttribute("readonly", "");
+      field.style.position = "fixed";
+      field.style.opacity = "0";
+      documentRef.body.appendChild(field);
+      field.select();
+      const copied = documentRef.execCommand("copy");
+      field.remove();
+      return copied;
+    } catch {
+      return false;
+    }
+  }
+}
+
+// src/beit-nhar-8/arrow-editor.js
 var LOOPBACK_EDITOR_HOSTS = ["localhost", "127.0.0.1", "0.0.0.0", "::1"];
 var isLoopbackHostname = (hostname = location.hostname) => LOOPBACK_EDITOR_HOSTS.includes(hostname);
 var isPrivateLanHostname = (hostname = location.hostname) => /^(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/.test(hostname);
@@ -2701,7 +2731,7 @@ function createPanel({
           <button type="button" data-ae="download-backup">\u062A\u0646\u0632\u064A\u0644 \u0646\u0633\u062E\u0629 \u0627\u062D\u062A\u064A\u0627\u0637\u064A\u0629</button>
           <button type="button" data-ae="import-backup">\u0627\u0633\u062A\u064A\u0631\u0627\u062F \u0646\u0633\u062E\u0629 \u0627\u062D\u062A\u064A\u0627\u0637\u064A\u0629</button>
           <input type="file" data-ae="import-file" accept="application/json,.json" hidden>
-          <button type="button" data-ae="open-network">\u0641\u062A\u062D \u0639\u0644\u0649 \u062C\u0647\u0627\u0632 \u0622\u062E\u0631</button>
+          <button type="button" data-ae="open-network">\u0641\u062A\u062D \u0639\u0644\u0649 \u0627\u0644\u0647\u0627\u062A\u0641 \xB7 \u0631\u0645\u0632 QR</button>
           <button type="button" class="ae-publish-button" data-ae="publish">\u0646\u0634\u0631 \u0627\u0644\u062A\u063A\u064A\u064A\u0631\u0627\u062A</button>
           <button type="button" class="ae-button--danger" data-ae="restore-published">\u0627\u0633\u062A\u0639\u0627\u062F\u0629 \u0627\u0644\u0646\u0633\u062E\u0629 \u0627\u0644\u0645\u0646\u0634\u0648\u0631\u0629</button>
         </div>
@@ -3072,14 +3102,15 @@ function createPanel({
       </div>
       <p class="ae-image-status" data-ae="image-approval-status" role="status"></p>
     </section>
-    <section class="ae-workspace" data-workspace="network" role="dialog" aria-modal="true" aria-labelledby="ae-network-workspace-title" tabindex="-1" hidden>
-      <header><div><h2 id="ae-network-workspace-title">\u0641\u062A\u062D \u0639\u0644\u0649 \u062C\u0647\u0627\u0632 \u0622\u062E\u0631</h2><p>\u0627\u0641\u062A\u062D \u0627\u0644\u0645\u062D\u0631\u0631 \u0645\u0646 \u062C\u0647\u0627\u0632 \u0622\u062E\u0631 \u0639\u0644\u0649 \u0627\u0644\u0634\u0628\u0643\u0629 \u0627\u0644\u0645\u062D\u0644\u064A\u0629 \u0646\u0641\u0633\u0647\u0627 \u0641\u0642\u0637.</p></div><button type="button" data-workspace-close aria-label="\u0625\u063A\u0644\u0627\u0642 \u0646\u0627\u0641\u0630\u0629 \u0627\u0644\u0634\u0628\u0643\u0629">\u0625\u063A\u0644\u0627\u0642</button></header>
+    <section class="ae-workspace ae-network-workspace" data-workspace="network" role="dialog" aria-modal="true" aria-labelledby="ae-network-workspace-title" tabindex="-1" hidden>
+      <header><div><h2 id="ae-network-workspace-title">\u0641\u062A\u062D \u0639\u0644\u0649 \u0627\u0644\u0647\u0627\u062A\u0641 \xB7 \u0631\u0645\u0632 QR</h2><p>\u0645\u0634\u0627\u0631\u0643\u0629 \u0645\u062D\u0644\u064A\u0629 \u0622\u0645\u0646\u0629 \u0628\u064A\u0646 \u0627\u0644\u0623\u062C\u0647\u0632\u0629 \u0627\u0644\u0645\u062A\u0635\u0644\u0629 \u0628\u0627\u0644\u0634\u0628\u0643\u0629 \u0646\u0641\u0633\u0647\u0627.</p></div><button type="button" data-workspace-close aria-label="\u0625\u063A\u0644\u0627\u0642 \u0646\u0627\u0641\u0630\u0629 \u0627\u0644\u0634\u0628\u0643\u0629">\u0625\u063A\u0644\u0627\u0642</button></header>
       <div class="ae-import-preview ae-network-body" data-ae="network-body" role="region" aria-label="\u0645\u0639\u0644\u0648\u0645\u0627\u062A \u0648\u0635\u0648\u0644 \u0627\u0644\u0634\u0628\u0643\u0629 \u0627\u0644\u0645\u062D\u0644\u064A\u0629"></div>
       <div class="ae-actions ae-import-actions">
         <button type="button" data-ae="network-copy" disabled>\u0646\u0633\u062E \u0627\u0644\u0631\u0627\u0628\u0637</button>
         <button type="button" data-ae="network-refresh">\u062A\u062D\u062F\u064A\u062B \u0645\u0639\u0644\u0648\u0645\u0627\u062A \u0627\u0644\u0634\u0628\u0643\u0629</button>
         <button type="button" data-ae="network-close">\u0625\u063A\u0644\u0627\u0642</button>
       </div>
+      <p class="ae-network-status" data-ae="network-status" role="status" aria-live="polite"></p>
     </section>`;
   document.body.appendChild(workspaceLayer);
   const previewExit = document.createElement("button");
@@ -3144,6 +3175,7 @@ function createPanel({
     networkCopy: $("network-copy"),
     networkRefresh: $("network-refresh"),
     networkClose: $("network-close"),
+    networkStatus: $("network-status"),
     validationSummary: $("validation-summary"),
     validationResults: $("validation-results"),
     connectivityPanels: $("connectivity-panels"),
@@ -4936,9 +4968,24 @@ ${message}`);
     applyImportedConfiguration(draft, filename);
   });
   let currentLanUrl = null;
+  function renderSelectedNetworkAddress(info, index) {
+    const addresses = Array.isArray(info.addresses) ? info.addresses : [];
+    const selected = selectLanAddress(addresses, index);
+    currentLanUrl = selected?.url || null;
+    els.networkCopy.disabled = !currentLanUrl;
+    const selectedPanel = els.networkBody.querySelector('[data-ae="network-selected"]');
+    if (!selectedPanel) return;
+    selectedPanel.innerHTML = currentLanUrl ? `<div class="ae-import-row"><span>\u0639\u0646\u0648\u0627\u0646 LAN</span><b>${escapeHtml(selected.address)}</b></div>
+         <div class="ae-import-row"><span>\u0627\u0644\u0631\u0627\u0628\u0637 \u0627\u0644\u0643\u0627\u0645\u0644 \u0644\u0644\u0647\u0627\u062A\u0641</span><b dir="ltr">${escapeHtml(currentLanUrl)}</b></div>
+         <div class="ae-network-qr" data-qr-url="${escapeHtml(currentLanUrl)}">${buildQrSvg(currentLanUrl)}</div>
+         <p class="ae-network-qr-caption"><a href="${escapeHtml(currentLanUrl)}" rel="noopener">${escapeHtml(currentLanUrl)}</a></p>
+         <p class="ae-network-ready">\u0627\u0644\u0631\u0627\u0628\u0637 \u062C\u0627\u0647\u0632</p>` : `<p class="ae-import-block">\u062A\u0639\u0630\u0631 \u0627\u0643\u062A\u0634\u0627\u0641 \u0639\u0646\u0648\u0627\u0646 \u0627\u0644\u0634\u0628\u0643\u0629</p>`;
+    els.networkStatus.textContent = currentLanUrl ? "\u0627\u0644\u0631\u0627\u0628\u0637 \u062C\u0627\u0647\u0632" : "\u062A\u0639\u0630\u0631 \u0627\u0643\u062A\u0634\u0627\u0641 \u0639\u0646\u0648\u0627\u0646 \u0627\u0644\u0634\u0628\u0643\u0629";
+  }
   async function renderNetworkInfo() {
     currentLanUrl = null;
     els.networkCopy.disabled = true;
+    els.networkStatus.textContent = "";
     els.networkBody.innerHTML = `<p class="ae-hint">\u062C\u0627\u0631\u064D \u062C\u0644\u0628 \u0645\u0639\u0644\u0648\u0645\u0627\u062A \u0627\u0644\u0634\u0628\u0643\u0629\u2026</p>`;
     let info;
     try {
@@ -4946,52 +4993,34 @@ ${message}`);
       info = await response.json();
       if (!response.ok || !info.ok) throw new Error(info.error || `HTTP ${response.status}`);
     } catch {
-      els.networkBody.innerHTML = `<p class="ae-import-block">\u062A\u0639\u0630\u0651\u0631 \u062C\u0644\u0628 \u0645\u0639\u0644\u0648\u0645\u0627\u062A \u0627\u0644\u0634\u0628\u0643\u0629 \u0627\u0644\u0645\u062D\u0644\u064A\u0629.</p>`;
+      els.networkBody.innerHTML = `<p class="ae-import-block">\u062A\u0639\u0630\u0631 \u0627\u0643\u062A\u0634\u0627\u0641 \u0639\u0646\u0648\u0627\u0646 \u0627\u0644\u0634\u0628\u0643\u0629</p>`;
+      els.networkStatus.textContent = "\u062A\u0639\u0630\u0631 \u0627\u0643\u062A\u0634\u0627\u0641 \u0639\u0646\u0648\u0627\u0646 \u0627\u0644\u0634\u0628\u0643\u0629";
       return;
     }
-    const lanUrls = Array.isArray(info.lanUrls) ? info.lanUrls : [];
-    const lanIps = Array.isArray(info.lanIps) ? info.lanIps : [];
-    currentLanUrl = lanUrls[0] || null;
+    const addresses = Array.isArray(info.addresses) ? info.addresses : [];
     const row = (label, value) => `<div class="ae-import-row"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`;
-    const qrBlock = currentLanUrl ? `<div class="ae-network-qr">${buildQrSvg(currentLanUrl)}</div>
-         <p class="ae-network-qr-caption"><a href="${escapeHtml(currentLanUrl)}" rel="noopener">${escapeHtml(currentLanUrl)}</a></p>` : "";
     els.networkBody.innerHTML = `
-      ${row("\u0627\u0644\u0631\u0627\u0628\u0637 \u0627\u0644\u0645\u062D\u0644\u064A", info.localhostUrl)}
-      ${currentLanUrl ? row("\u0631\u0627\u0628\u0637 \u0627\u0644\u0634\u0628\u0643\u0629 \u0627\u0644\u0645\u062D\u0644\u064A\u0629", currentLanUrl) : ""}
-      ${lanUrls.slice(1).map((url) => row("\u0631\u0627\u0628\u0637 \u0634\u0628\u0643\u0629 \u0625\u0636\u0627\u0641\u064A", url)).join("")}
-      ${row("\u0639\u0646\u0648\u0627\u0646 IP", lanIps[0] || "\u2014")}
-      ${lanIps.slice(1).map((ip) => row("\u0639\u0646\u0648\u0627\u0646 IP \u0625\u0636\u0627\u0641\u064A", ip)).join("")}
+      ${row("\u0631\u0627\u0628\u0637 \u0627\u0644\u0635\u0641\u062D\u0629 \u0627\u0644\u062D\u0627\u0644\u064A", location.href)}
+      ${row("\u0627\u0644\u0645\u0636\u064A\u0641", String(info.bindHost || "\u2014"))}
       ${row("\u0627\u0644\u0645\u0646\u0641\u0630", String(info.port))}
-      ${qrBlock}
-      <p class="ae-network-notice">${currentLanUrl ? "\u064A\u0639\u0645\u0644 \u0647\u0630\u0627 \u0627\u0644\u0631\u0627\u0628\u0637 \u0641\u0642\u0637 \u0644\u0644\u0623\u062C\u0647\u0632\u0629 \u0627\u0644\u0645\u062A\u0635\u0644\u0629 \u0628\u0627\u0644\u0634\u0628\u0643\u0629 \u0627\u0644\u0645\u062D\u0644\u064A\u0629 \u0646\u0641\u0633\u0647\u0627." : "\u0644\u0645 \u064A\u062A\u0645 \u0627\u0644\u0639\u062B\u0648\u0631 \u0639\u0644\u0649 \u0639\u0646\u0648\u0627\u0646 \u0634\u0628\u0643\u0629 \u0645\u062D\u0644\u064A\u0629 \u064A\u0645\u0643\u0646 \u0627\u0644\u0648\u0635\u0648\u0644 \u0625\u0644\u064A\u0647."}</p>
-      ${currentLanUrl && !info.lanApisEnabled ? `<p class="ae-hint">\u062D\u0641\u0638 \u0627\u0644\u0645\u0633\u0648\u062F\u0629 \u0648\u0627\u0644\u0635\u0648\u0631 \u0648\u0627\u0644\u0628\u0644\u0627\u0637\u0627\u062A \u0639\u0628\u0631 \u0627\u0644\u0634\u0628\u0643\u0629 \u0627\u0644\u0645\u062D\u0644\u064A\u0629 \u0645\u0639\u0637\u0651\u0644. \u0634\u063A\u0651\u0644 \u0627\u0644\u062E\u0627\u062F\u0645 \u0628\u0640 <code>BN8_LAN_EDITOR=1</code> \u0644\u062A\u0641\u0639\u064A\u0644\u0647\u0627. \u064A\u0628\u0642\u0649 \u0627\u0644\u0646\u0634\u0631 \u0648\u0627\u0644\u062D\u0630\u0641 \u0639\u0644\u0649 \u0627\u0644\u062C\u0647\u0627\u0632 \u0627\u0644\u0645\u0636\u064A\u0641 \u0641\u0642\u0637.</p>` : ""}
+      ${addresses.length > 1 ? `<label class="ae-network-selector"><span>\u0627\u062E\u062A\u0631 \u0639\u0646\u0648\u0627\u0646 \u0627\u0644\u0634\u0628\u0643\u0629</span><select data-ae="network-address">${addresses.map((item, index) => `<option value="${index}">${escapeHtml(item.name)} \xB7 ${escapeHtml(item.address)}</option>`).join("")}</select></label>` : ""}
+      <div data-ae="network-selected"></div>
+      <p class="ae-network-notice">\u0627\u0644\u0647\u0627\u062A\u0641 \u0648\u0627\u0644\u062C\u0647\u0627\u0632 \u064A\u062C\u0628 \u0623\u0646 \u064A\u0643\u0648\u0646\u0627 \u0639\u0644\u0649 \u0646\u0641\u0633 \u0627\u0644\u0634\u0628\u0643\u0629</p>
+      ${!info.lanEditorEnabled ? `<div class="ae-network-command"><b>\u0634\u063A\u0651\u0644 \u0627\u0644\u062E\u0627\u062F\u0645 \u0628\u0648\u0636\u0639 LAN</b><code dir="ltr">${escapeHtml(info.lanCommand || "BN8_LAN_EDITOR=1 npm run dev")}</code></div>` : `<p class="ae-network-safe">\u0648\u0636\u0639 LAN \u0646\u0634\u0637. \u062A\u0628\u0642\u0649 \u0639\u0645\u0644\u064A\u0627\u062A \u0627\u0644\u0646\u0634\u0631 \u0648\u0627\u0644\u062D\u0630\u0641 \u0645\u062A\u0627\u062D\u0629 \u0645\u0646 \u0627\u0644\u062C\u0647\u0627\u0632 \u0627\u0644\u0645\u0636\u064A\u0641 \u0641\u0642\u0637.</p>`}
     `;
-    els.networkCopy.disabled = !currentLanUrl;
+    renderSelectedNetworkAddress(info, 0);
+    els.networkBody.querySelector('[data-ae="network-address"]')?.addEventListener("change", (event) => {
+      renderSelectedNetworkAddress(info, Number(event.currentTarget.value));
+    });
   }
   els.openNetwork.addEventListener("click", (event) => openWorkspace("network", event.currentTarget));
   els.networkRefresh.addEventListener("click", renderNetworkInfo);
   els.networkClose.addEventListener("click", () => closeWorkspace());
   els.networkCopy.addEventListener("click", async () => {
     if (!currentLanUrl) return;
-    try {
-      await navigator.clipboard.writeText(currentLanUrl);
-      note("\u062A\u0645 \u0646\u0633\u062E \u0627\u0644\u0631\u0627\u0628\u0637");
-    } catch {
-      try {
-        const field = document.createElement("textarea");
-        field.value = currentLanUrl;
-        field.setAttribute("readonly", "");
-        field.style.position = "fixed";
-        field.style.opacity = "0";
-        document.body.appendChild(field);
-        field.select();
-        const copied = document.execCommand("copy");
-        field.remove();
-        note(copied ? "\u062A\u0645 \u0646\u0633\u062E \u0627\u0644\u0631\u0627\u0628\u0637" : "\u062A\u0639\u0630\u0651\u0631 \u0646\u0633\u062E \u0627\u0644\u0631\u0627\u0628\u0637. \u0627\u0646\u0633\u062E\u0647 \u064A\u062F\u0648\u064A\u064B\u0627.");
-      } catch {
-        note("\u062A\u0639\u0630\u0651\u0631 \u0646\u0633\u062E \u0627\u0644\u0631\u0627\u0628\u0637. \u0627\u0646\u0633\u062E\u0647 \u064A\u062F\u0648\u064A\u064B\u0627.");
-      }
-    }
+    const copied = await copyLanUrl(currentLanUrl, navigator.clipboard, document);
+    els.networkStatus.textContent = copied ? "\u062A\u0645 \u0646\u0633\u062E \u0627\u0644\u0631\u0627\u0628\u0637" : "\u062A\u0639\u0630\u0651\u0631 \u0646\u0633\u062E \u0627\u0644\u0631\u0627\u0628\u0637. \u0627\u0646\u0633\u062E\u0647 \u064A\u062F\u0648\u064A\u064B\u0627.";
+    note(els.networkStatus.textContent);
   });
   const analysisClick = (event) => {
     const item = event.target.closest("[data-issue-scene]");
@@ -6904,6 +6933,7 @@ async function initArrowEditor({
   return api;
 }
 export {
+  buildQrSvg,
   createTourModel,
   initArrowEditor
 };
