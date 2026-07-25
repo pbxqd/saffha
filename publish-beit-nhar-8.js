@@ -152,10 +152,15 @@ export async function publishBeitNhar8() {
 
     for (const scene of config.scenes) {
       await copyPublicAsset(scene.thumbnail);
-      // The current visitor supports the original panorama as a verified
-      // fallback when a tile manifest is unavailable, so it remains required.
-      await copyPublicAsset(scene.panorama);
-      if (scene.tiles) await verifyAndCopyTiles(scene);
+      if (scene.tiles) {
+        // A tiled scene falls back only to its versioned preview or thumbnail.
+        // The approved camera original remains an archive/generation input and
+        // is intentionally excluded from ordinary visitor delivery.
+        await verifyAndCopyTiles(scene);
+      } else {
+        // Untiled scenes still use their panorama as the primary visitor asset.
+        await copyPublicAsset(scene.panorama);
+      }
     }
 
     await verifyIsolation();

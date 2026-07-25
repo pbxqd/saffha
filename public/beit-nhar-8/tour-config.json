@@ -122,6 +122,12 @@
         },
         "verticalAlign": 0
       },
+      "tiles": {
+        "required": false,
+        "version": 2,
+        "manifest": "/images/beit-nhar-8/tiles/scene-2/manifest.json",
+        "sourceHash": "bcc762117a878adbb32d4f4b3d318ff71f3ff0f9462834d2a8826717f5045428"
+      },
       "links": [
         {
           "nodeId": "scene-1",
@@ -166,6 +172,12 @@
         },
         "verticalAlign": 0
       },
+      "tiles": {
+        "required": false,
+        "version": 1,
+        "manifest": "/images/beit-nhar-8/tiles/img-20260621-185950-00-044/manifest.json",
+        "sourceHash": "7639b92af61b00445a818b832a1f4d3421cb00c3deaa8da1b71638d2bb8f5818"
+      },
       "links": []
     },
     {
@@ -194,6 +206,12 @@
           "roll": 0
         },
         "verticalAlign": 0
+      },
+      "tiles": {
+        "required": false,
+        "version": 1,
+        "manifest": "/images/beit-nhar-8/tiles/img-20260621-184121-00-024/manifest.json",
+        "sourceHash": "f051c7faf1ca8db89c131e50dbf3c3acaa4069296045e023e1d26f20e185ec73"
       },
       "links": []
     },
@@ -224,6 +242,12 @@
         },
         "verticalAlign": 0
       },
+      "tiles": {
+        "required": false,
+        "version": 1,
+        "manifest": "/images/beit-nhar-8/tiles/img-20260621-183823-00-020-2/manifest.json",
+        "sourceHash": "d3d16b7935852fae6c505f4fd247a90f807a6f13f4fd7743dc1f8c4a19a73473"
+      },
       "links": []
     },
     {
@@ -252,6 +276,12 @@
           "roll": 0
         },
         "verticalAlign": 0
+      },
+      "tiles": {
+        "required": false,
+        "version": 1,
+        "manifest": "/images/beit-nhar-8/tiles/img-20260621-184719-00-030/manifest.json",
+        "sourceHash": "96cc3f9ce4fd9bb79e65ace693f9909934a74d02109af76c988e2f6529c2ada3"
       },
       "links": []
     },
@@ -282,6 +312,12 @@
         },
         "verticalAlign": 0
       },
+      "tiles": {
+        "required": false,
+        "version": 1,
+        "manifest": "/images/beit-nhar-8/tiles/img-20260621-185150-00-036/manifest.json",
+        "sourceHash": "b554f90590fdf5506a6782b8f81b26d1b4b9667eb37161756e9c2928079a5db7"
+      },
       "links": []
     },
     {
@@ -311,6 +347,12 @@
         },
         "verticalAlign": 0
       },
+      "tiles": {
+        "required": false,
+        "version": 1,
+        "manifest": "/images/beit-nhar-8/tiles/img-20260621-185737-00-040/manifest.json",
+        "sourceHash": "8013ac118eb2c1c70bf15c6e5d3c3eadafbb9aefbe7ae8aff06b03735a274a69"
+      },
       "links": []
     },
     {
@@ -339,6 +381,12 @@
           "roll": 0
         },
         "verticalAlign": 0
+      },
+      "tiles": {
+        "required": false,
+        "version": 1,
+        "manifest": "/images/beit-nhar-8/tiles/img-20260621-185817-00-041/manifest.json",
+        "sourceHash": "16930f828e74f644255ab21d8d5cb56ef0fb3b753771ce1280941ae14fbb7b5b"
       },
       "links": []
     }

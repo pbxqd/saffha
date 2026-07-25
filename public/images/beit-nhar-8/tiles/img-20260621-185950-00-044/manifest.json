@@ -1,0 +1,46 @@
+{
+  "sceneId": "img-20260621-185950-00-044",
+  "sourcePath": "/images/beit-nhar-8/panoramas/img-20260621-185950-00-044__001.jpg",
+  "sourceWidth": 11904,
+  "sourceHeight": 5952,
+  "sourceSha256": "7639b92af61b00445a818b832a1f4d3421cb00c3deaa8da1b71638d2bb8f5818",
+  "preferredTileSize": 1024,
+  "levels": [
+    {
+      "level": 0,
+      "width": 2048,
+      "height": 1024,
+      "columns": 2,
+      "rows": 1,
+      "tileCount": 2,
+      "physicalTileWidth": 1024,
+      "physicalTileHeight": 1024
+    },
+    {
+      "level": 1,
+      "width": 4096,
+      "height": 2048,
+      "columns": 4,
+      "rows": 2,
+      "tileCount": 8,
+      "physicalTileWidth": 1024,
+      "physicalTileHeight": 1024
+    },
+    {
+      "level": 2,
+      "width": 8192,
+      "height": 4096,
+      "columns": 8,
+      "rows": 4,
+      "tileCount": 32,
+      "physicalTileWidth": 1024,
+      "physicalTileHeight": 1024
+    }
+  ],
+  "totalTileCount": 42,
+  "preview": "/images/beit-nhar-8/tiles/img-20260621-185950-00-044/v-1/preview.webp",
+  "tileBasePath": "/images/beit-nhar-8/tiles/img-20260621-185950-00-044/v-1",
+  "generatedAt": "2026-07-25T13:16:39.184Z",
+  "generationVersion": 1,
+  "processingVersion": 3
+}

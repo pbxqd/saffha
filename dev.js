@@ -197,7 +197,6 @@ async function sourceDigest(file) {
 
 function tileLevels(width, height) {
   return TILE_LEVEL_WIDTHS
-    .filter((levelWidth) => levelWidth <= width && levelWidth / 2 <= height)
     .map((levelWidth, level) => {
       const levelHeight = levelWidth / 2;
       const columns = levelWidth / TILE_SIZE;
@@ -331,7 +330,7 @@ async function generateTileSet(sceneId, panorama) {
     for (const level of levels) {
       const levelDirectory = path.join(versionDirectory, `level-${level.level}`);
       await mkdir(levelDirectory, { recursive: true });
-      const resized = await sharp(sourceFile).resize(level.width, level.height, { fit: "fill", withoutEnlargement: true }).toBuffer();
+      const resized = await sharp(sourceFile).resize(level.width, level.height, { fit: "fill" }).toBuffer();
       for (let row = 0; row < level.rows; row += 1) for (let col = 0; col < level.columns; col += 1) {
         const left = col * TILE_SIZE, top = row * TILE_SIZE;
         await sharp(resized).extract({ left, top, width: TILE_SIZE, height: TILE_SIZE })

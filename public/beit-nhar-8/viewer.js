@@ -35736,7 +35736,219 @@ _EquirectangularTilesAdapter.VERSION = "5.14.3";
 _EquirectangularTilesAdapter.supportsDownload = false;
 var EquirectangularTilesAdapter = _EquirectangularTilesAdapter;
 
+// src/beit-nhar-8/adaptive-panorama.js
+var SLOW_TYPES = /* @__PURE__ */ new Set(["slow-2g", "2g"]);
+function finite(value, fallback) {
+  return Number.isFinite(value) ? value : fallback;
+}
+function clamp2(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+function readAdaptiveHints(scope = globalThis) {
+  const navigator2 = scope.navigator || {};
+  const connection = navigator2.connection || navigator2.mozConnection || navigator2.webkitConnection || {};
+  return {
+    dpr: clamp2(finite(scope.devicePixelRatio, 1), 1, 3),
+    effectiveType: typeof connection.effectiveType === "string" ? connection.effectiveType : "unknown",
+    downlink: finite(connection.downlink, null),
+    rtt: finite(connection.rtt, null),
+    saveData: connection.saveData === true,
+    deviceMemory: finite(navigator2.deviceMemory, null),
+    hardwareConcurrency: finite(navigator2.hardwareConcurrency, null)
+  };
+}
+function createAdaptivePolicy(hints, levelCount) {
+  const weakDevice = hints.deviceMemory != null && hints.deviceMemory <= 2 || hints.hardwareConcurrency != null && hints.hardwareConcurrency <= 4;
+  const constrainedNetwork = SLOW_TYPES.has(hints.effectiveType) || hints.downlink != null && hints.downlink < 2;
+  const moderateNetwork = hints.effectiveType === "3g" || hints.downlink != null && hints.downlink < 5;
+  let concurrency = 8;
+  if (hints.saveData || constrainedNetwork || weakDevice) concurrency = 4;
+  else if (moderateNetwork || hints.dpr > 1.5) concurrency = 6;
+  let selectionScale = clamp2(hints.dpr, 1, 2) * 0.9;
+  let maximumLevel = Math.max(0, levelCount - 1);
+  let reason = `display target ${selectionScale.toFixed(2)}\xD7 CSS pixels`;
+  if (hints.saveData) {
+    selectionScale = 0.75;
+    maximumLevel = Math.min(1, maximumLevel);
+    reason = "Save-Data: conservative initial quality";
+  } else if (constrainedNetwork) {
+    selectionScale = 0.8;
+    maximumLevel = Math.min(1, maximumLevel);
+    reason = "slow connection hint: measured upgrade permitted";
+  } else if (moderateNetwork || weakDevice) {
+    selectionScale = Math.min(1, selectionScale);
+    reason = moderateNetwork ? "moderate connection hint: one-device-pixel target" : "limited device hint: one-device-pixel target";
+  }
+  return {
+    concurrency,
+    maximumLevel,
+    preloadPolicy: "thumbnail-only",
+    reason,
+    selectionScale,
+    speculativeMargin: 0
+  };
+}
+function selectSufficientLevel(levels, requirements) {
+  const scale = finite(requirements.selectionScale, 1);
+  const maximumLevel = clamp2(
+    finite(requirements.maximumLevel, levels.length - 1),
+    0,
+    Math.max(0, levels.length - 1)
+  );
+  const requiredWidth = Math.max(1, requirements.viewportWidth * scale);
+  const requiredHeight = Math.max(1, requirements.viewportHeight * scale);
+  let selected = maximumLevel;
+  for (let index = 0; index <= maximumLevel; index += 1) {
+    const level2 = levels[index];
+    const horizontalPixels = level2.width / 360 * requirements.hFov;
+    const verticalPixels = level2.height / 180 * requirements.vFov;
+    if (horizontalPixels >= requiredWidth && verticalPixels >= requiredHeight) {
+      selected = index;
+      break;
+    }
+  }
+  const level = levels[selected];
+  return {
+    index: selected,
+    width: level.width,
+    height: level.height,
+    horizontalPixels: level.width / 360 * requirements.hFov,
+    verticalPixels: level.height / 180 * requirements.vFov,
+    requiredWidth,
+    requiredHeight
+  };
+}
+function canUpgradeFromMeasurements(samples) {
+  const successful = samples.filter(
+    (sample) => sample.bytes > 0 && sample.durationMs > 0 && sample.decodeMs >= 0
+  );
+  if (successful.length < 2) return false;
+  const recent = successful.slice(-4);
+  const throughputMbps = recent.reduce(
+    (sum2, sample) => sum2 + sample.bytes * 8 / sample.durationMs / 1e3,
+    0
+  ) / recent.length;
+  const decodeMs = recent.reduce((sum2, sample) => sum2 + sample.decodeMs, 0) / recent.length;
+  return throughputMbps >= 8 && decodeMs <= 80;
+}
+
 // src/beit-nhar-8/viewer.js
+var panoramaStartedAt = performance.now();
+var panoramaDebug = new URLSearchParams(location.search).get("debugPanorama") === "1";
+var PanoramaDiagnostics = class {
+  constructor(enabled) {
+    this.enabled = enabled;
+    this.completed = /* @__PURE__ */ new Set();
+    this.desired = /* @__PURE__ */ new Set();
+    this.samples = [];
+    this.state = {
+      activeRequests: 0,
+      cacheHits: 0,
+      cancelledRequests: 0,
+      downloadedBytes: 0,
+      failedRequests: 0,
+      originalFallbackRequested: false,
+      pendingRequests: 0,
+      preloadBytes: 0,
+      previewBytes: 0,
+      currentSceneBytes: 0,
+      timeToFirstSharpCenter: null,
+      timeToSharpViewport: null,
+      timeToVisiblePanorama: null
+    };
+    if (enabled) {
+      this.element = document.createElement("pre");
+      this.element.id = "bn8-panorama-diagnostics";
+      Object.assign(this.element.style, {
+        position: "fixed",
+        zIndex: "10000",
+        inset: "8px auto auto 8px",
+        maxWidth: "min(520px, calc(100vw - 16px))",
+        maxHeight: "50vh",
+        overflow: "auto",
+        margin: "0",
+        padding: "10px",
+        direction: "ltr",
+        textAlign: "left",
+        color: "#e8f4ff",
+        background: "rgba(4, 12, 20, .88)",
+        border: "1px solid rgba(150, 210, 255, .45)",
+        borderRadius: "6px",
+        font: "11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace",
+        pointerEvents: "none"
+      });
+      document.body.appendChild(this.element);
+    }
+  }
+  update(values = {}) {
+    Object.assign(this.state, values);
+    if (!this.enabled) return;
+    this.element.textContent = JSON.stringify(this.state, null, 2);
+  }
+  log(event, values = {}) {
+    this.update(values);
+    if (this.enabled) console.debug("[BN8 panorama]", event, values);
+  }
+};
+var panoramaDiagnostics = new PanoramaDiagnostics(panoramaDebug);
+var adaptiveHints = readAdaptiveHints(window);
+var adaptivePolicy = createAdaptivePolicy(adaptiveHints, 3);
+var adaptivePanoramas = [];
+var sceneTileBytes = /* @__PURE__ */ new Map();
+var observedTileUrls = /* @__PURE__ */ new Map();
+var measuredUpgradeTimer = null;
+var sharpViewportTimer = null;
+if ("PerformanceObserver" in window) {
+  const resourceObserver = new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) {
+      const url = entry.name;
+      if (!url.includes("/images/beit-nhar-8/")) continue;
+      const bytes = entry.encodedBodySize || entry.transferSize || 0;
+      const cached = entry.transferSize === 0 && entry.decodedBodySize > 0;
+      if (url.includes("/preview.webp")) {
+        panoramaDiagnostics.state.previewBytes += bytes;
+      }
+      const tileMatch = url.match(/\/tiles\/([^/]+)\/v-\d+\/level-(\d+)\/[^/]+\.webp/);
+      if (tileMatch) {
+        const sceneId = tileMatch[1];
+        const requestCount = (observedTileUrls.get(url) || 0) + 1;
+        observedTileUrls.set(url, requestCount);
+        sceneTileBytes.set(sceneId, (sceneTileBytes.get(sceneId) || 0) + bytes);
+        panoramaDiagnostics.samples.push({
+          bytes,
+          decodeMs: 0,
+          durationMs: entry.duration
+        });
+        panoramaDiagnostics.state.downloadedBytes += bytes;
+        panoramaDiagnostics.state.completedTileRequests += 1;
+        panoramaDiagnostics.state.duplicateTileRequests = [...observedTileUrls.values()].reduce((sum2, count) => sum2 + Math.max(0, count - 1), 0);
+        panoramaDiagnostics.state.lastTileDurationMs = Number(entry.duration.toFixed(1));
+        panoramaDiagnostics.state.lastTileLevel = Number(tileMatch[2]);
+        if (panoramaDiagnostics.state.timeToFirstSharpCenter == null) {
+          panoramaDiagnostics.state.timeToFirstSharpCenter = Math.round(performance.now() - panoramaStartedAt);
+        }
+        clearTimeout(sharpViewportTimer);
+        sharpViewportTimer = setTimeout(() => {
+          panoramaDiagnostics.state.timeToSharpViewport = Math.round(performance.now() - panoramaStartedAt);
+          panoramaDiagnostics.update();
+        }, 150);
+        if (!adaptiveHints.saveData && adaptivePolicy.maximumLevel < 2 && canUpgradeFromMeasurements(panoramaDiagnostics.samples) && measuredUpgradeTimer == null) {
+          measuredUpgradeTimer = setTimeout(() => {
+            measuredUpgradeTimer = null;
+            applyAdaptivePolicy({
+              ...adaptivePolicy,
+              maximumLevel: 2,
+              selectionScale: clampSelectionScale(adaptiveHints.dpr)
+            }, "stable measured tile throughput released the connection-hint cap");
+          }, 3e3);
+        }
+      }
+      if (cached) panoramaDiagnostics.state.cacheHits += 1;
+      panoramaDiagnostics.update();
+    }
+  });
+  resourceObserver.observe({ type: "resource", buffered: true });
+}
 var configResponse = await fetch(new URL("./tour-config.json", import.meta.url), {
   cache: "no-store"
 });
@@ -35752,7 +35964,7 @@ var TOUR_SETTINGS = cloneTourConfiguration(PUBLISHED_CONFIG).tourSettings;
 var NODES = cloneTourConfiguration(PUBLISHED_CONFIG).scenes;
 var VISITOR_ONLY = false;
 var editorMode = !VISITOR_ONLY && new URLSearchParams(location.search).get("edit") === "1";
-var runtimeAssetUrl = (value) => typeof value === "string" && value.startsWith("/images/beit-nhar-8/") ? new URL(`.${value}`, import.meta.url).href : value;
+var runtimeAssetUrl = (value) => VISITOR_ONLY && typeof value === "string" && value.startsWith("/images/beit-nhar-8/") ? new URL(`.${value}`, import.meta.url).href : value;
 async function prepareTiledPanoramas() {
   if (editorMode) return;
   await Promise.all(NODES.map(async (node) => {
@@ -35772,20 +35984,53 @@ async function prepareTiledPanoramas() {
       if (!Number.isInteger(manifest.preferredTileSize) || manifest.preferredTileSize < 1 || manifest.totalTileCount !== totalTileCount || invalidLevel) {
         throw new Error("manifest contains an unsupported tile pyramid");
       }
-      node.originalPanorama = runtimeAssetUrl(originalPath);
+      const runtimeLevels = manifest.levels.map((level) => ({
+        // Report each level's true width so PSV's own geometry picks the correct
+        // level for the current zoom; data efficiency comes from PSV loading only
+        // the level a zoom needs, plus the adaptivePolicy.maximumLevel cap below.
+        width: level.width,
+        cols: level.columns,
+        rows: level.rows,
+        actualWidth: level.width,
+        actualHeight: level.height,
+        manifestLevel: level.level
+      }));
       node.panorama = {
         baseUrl: runtimeAssetUrl(manifest.preview),
-        levels: manifest.levels.map((level) => ({ width: level.width, cols: level.columns, rows: level.rows })),
-        tileUrl: (col, row, level) => runtimeAssetUrl(`${manifest.tileBasePath}/level-${level}/${col}-${row}.webp`)
+        levels: runtimeLevels,
+        tileUrl: (col, row, level) => level <= adaptivePolicy.maximumLevel ? runtimeAssetUrl(`${manifest.tileBasePath}/level-${level}/${col}-${row}.webp`) : null
       };
+      adaptivePanoramas.push({ node, manifestLevels: manifest.levels, runtimeLevels });
     } catch (error2) {
-      console.warn(`Tiles unavailable for ${node.id}; using original panorama.`, error2);
+      const predictablePreview = runtimeAssetUrl(
+        `/images/beit-nhar-8/tiles/${node.id}/v-${node.tiles.version}/preview.webp`
+      );
+      let controlledFallback = node.thumbnail;
+      try {
+        const previewResponse = await fetch(predictablePreview, { cache: "force-cache" });
+        if (previewResponse.ok) {
+          controlledFallback = URL.createObjectURL(await previewResponse.blob());
+        }
+      } catch {
+      }
+      node.panorama = {
+        baseUrl: controlledFallback,
+        width: 1024,
+        cols: 2,
+        rows: 1,
+        tileUrl: () => null
+      };
+      panoramaDiagnostics.log("controlled-fallback", {
+        fallbackReason: error2.message,
+        fallbackUrlKind: controlledFallback.startsWith("blob:") ? "preview" : "thumbnail",
+        originalFallbackRequested: false
+      });
+      console.warn(`Tiles unavailable for ${node.id}; using a lightweight controlled fallback.`, error2);
     }
   }));
   for (const node of NODES) if (typeof node.panorama === "string") {
     const original = runtimeAssetUrl(node.panorama);
     const width = node.panoData?.fullWidth || 2048;
-    node.originalPanorama = original;
     node.panorama = { baseUrl: original, width, cols: 2, rows: 1, tileUrl: () => null };
   }
 }
@@ -35811,10 +36056,22 @@ function prepareNodeViewSettings(node) {
 NODES.forEach(prepareNodeViewSettings);
 var requestedSceneId = new URLSearchParams(location.search).get("scene");
 var startNodeId = NODES.some((node) => node.id === requestedSceneId) ? requestedSceneId : NODES[0].id;
-var viewer = new Viewer({
+var viewer;
+function applyAdaptivePolicy(nextPolicy, reason) {
+  adaptivePolicy = { ...nextPolicy, reason };
+  updatePanoramaDiagnostics();
+  panoramaDiagnostics.log("policy-updated", { adaptivePolicy });
+}
+function clampSelectionScale(dpr) {
+  return Math.min(2, Math.max(1, dpr)) * 0.9;
+}
+viewer = new Viewer({
   container: document.querySelector("#viewer"),
   ...editorMode ? {} : {
-    adapter: EquirectangularTilesAdapter.withConfig({ baseBlur: true, antialias: true, showErrorTile: false })
+    adapter: [
+      EquirectangularTilesAdapter,
+      { baseBlur: true, antialias: true, showErrorTile: false }
+    ]
   },
   navbar: ["zoom", "move", "fullscreen"],
   plugins: [
@@ -35910,6 +36167,67 @@ var viewer = new Viewer({
   ]
 });
 var tour = viewer.getPlugin(VirtualTourPlugin);
+var visitorReady = false;
+var explicitZoomIntent = false;
+function updatePanoramaDiagnostics() {
+  const current = tour.getCurrentNode();
+  const panoramaRecord = adaptivePanoramas.find((item) => item.node.id === current?.id);
+  const requirements = panoramaRecord ? selectSufficientLevel(panoramaRecord.manifestLevels, {
+    viewportWidth: viewer.state.size.width,
+    viewportHeight: viewer.state.size.height,
+    hFov: viewer.state.hFov,
+    vFov: viewer.state.vFov,
+    maximumLevel: adaptivePolicy.maximumLevel,
+    selectionScale: adaptivePolicy.selectionScale
+  }) : null;
+  panoramaDiagnostics.update({
+    currentSceneId: current?.id || null,
+    deviceHints: {
+      deviceMemory: adaptiveHints.deviceMemory,
+      hardwareConcurrency: adaptiveHints.hardwareConcurrency
+    },
+    dpr: adaptiveHints.dpr,
+    hFov: Number(viewer.state.hFov.toFixed(2)),
+    orientation: innerWidth >= innerHeight ? "landscape" : "portrait",
+    policySelection: requirements,
+    preloadPolicy: adaptivePolicy.preloadPolicy,
+    vFov: Number(viewer.state.vFov.toFixed(2)),
+    viewport: {
+      width: viewer.state.size.width,
+      height: viewer.state.size.height
+    },
+    zoom: Number(viewer.getZoomLevel().toFixed(2))
+  });
+}
+viewer.addEventListener("ready", () => {
+  visitorReady = true;
+  panoramaDiagnostics.state.timeToVisiblePanorama = Math.round(performance.now() - panoramaStartedAt);
+  panoramaDiagnostics.log("visible-panorama");
+  updatePanoramaDiagnostics();
+});
+viewer.container.addEventListener("wheel", () => {
+  explicitZoomIntent = true;
+}, { passive: true });
+viewer.container.addEventListener("touchstart", (event) => {
+  if (event.touches.length > 1) explicitZoomIntent = true;
+}, { passive: true });
+viewer.container.addEventListener("pointerdown", (event) => {
+  if (event.target.closest?.(".psv-zoom-button, .psv-zoom-range")) {
+    explicitZoomIntent = true;
+  }
+});
+viewer.addEventListener("zoom-updated", () => {
+  if (visitorReady && explicitZoomIntent && adaptiveHints.saveData && adaptivePolicy.maximumLevel < 2 && viewer.getZoomLevel() >= 90) {
+    applyAdaptivePolicy({
+      ...adaptivePolicy,
+      maximumLevel: 2
+    }, "explicit strong zoom released the Save-Data cap");
+  }
+  updatePanoramaDiagnostics();
+});
+viewer.addEventListener("position-updated", updatePanoramaDiagnostics);
+tour.addEventListener("node-changed", updatePanoramaDiagnostics);
+new ResizeObserver(updatePanoramaDiagnostics).observe(viewer.container);
 function createSceneFilmstrip() {
   const root = document.createElement("section");
   root.className = "bn8-filmstrip";

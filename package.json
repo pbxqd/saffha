@@ -8,6 +8,7 @@
     "dev": "node dev.js",
     "build": "node build.js",
     "build:beit-nhar-8": "node build-beit-nhar-8.js",
+    "benchmark:beit-nhar-8-tiles": "node benchmark-beit-nhar-8-tiles.js",
     "publish:beit-nhar-8": "node publish-beit-nhar-8.js"
   },
   "dependencies": {
