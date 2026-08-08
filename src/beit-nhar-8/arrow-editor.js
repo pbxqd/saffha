@@ -1,6 +1,14 @@
 import qrcode from "qrcode-generator";
 import { copyLanUrl, selectLanAddress } from "./lan-network.js";
 import {
+  allocateSceneId,
+  buildSceneObject,
+  buildUnusedSceneAdditions,
+  countAddableUnusedImages,
+  createSaveRevisionTracker,
+  sceneNameFromFilename,
+} from "./editor-actions.js";
+import {
   analyzeTourConfiguration,
   cloneTourConfiguration,
   HOTSPOT_ANGLE_MAX,
@@ -1111,6 +1119,7 @@ function createPanel({
   nadirCover,
   sceneFilmstrip,
   publishedConfig,
+  draftSource = "none",
 }) {
   let selectedIndex = 0;
   let selectedHotspotId = null;
@@ -1169,6 +1178,7 @@ function createPanel({
           <button type="button" data-ae="import-backup">استيراد نسخة احتياطية</button>
           <input type="file" data-ae="import-file" accept="application/json,.json" hidden>
           <button type="button" data-ae="open-network">فتح على الهاتف · رمز QR</button>
+          <button type="button" data-ae="refresh-editor">تحديث الصفحة</button>
           <button type="button" class="ae-publish-button" data-ae="publish">نشر التغييرات</button>
           <button type="button" class="ae-button--danger" data-ae="restore-published">استعادة النسخة المنشورة</button>
         </div>
@@ -1380,6 +1390,9 @@ function createPanel({
           <button type="button" data-ae="open-image-workspace">فتح مكتبة الصور</button>
           <button type="button" data-ae="open-image-approval">اعتماد صور الإنتاج</button>
         </div>
+        <div class="ae-actions ae-assets-bulk">
+          <button type="button" data-ae="image-add-all-unused">إضافة كل الصور غير المستخدمة كمشاهد</button>
+        </div>
       </div>
 
       <div class="ae-sep" data-section-start="scene-view">إعدادات التكبير</div>
@@ -1552,6 +1565,24 @@ function createPanel({
     </section>`;
   document.body.appendChild(workspaceLayer);
 
+  // نافذة تأكيد عربية مدمجة قابلة لإعادة الاستخدام (RTL، محاصرة التركيز، Esc)
+  // لتأكيد الإضافة الجماعية وحوار "حفظ ثم تحديث". لا نستعمل confirm()/alert()
+  // لأن هذه الحوارات تحتاج نصوص أزرار عربية مخصّصة وحالة "جارٍ الحفظ".
+  const dialogLayer = document.createElement("div");
+  dialogLayer.className = "ae-dialog-layer";
+  dialogLayer.hidden = true;
+  dialogLayer.innerHTML = `
+    <div class="ae-dialog" role="dialog" aria-modal="true" aria-labelledby="ae-dialog-title" aria-describedby="ae-dialog-message" tabindex="-1">
+      <h2 id="ae-dialog-title" data-ae="dialog-title"></h2>
+      <p id="ae-dialog-message" data-ae="dialog-message"></p>
+      <p class="ae-dialog-error" data-ae="dialog-error" role="alert" hidden></p>
+      <div class="ae-actions ae-dialog-actions">
+        <button type="button" data-ae="dialog-cancel"></button>
+        <button type="button" class="ae-publish-button" data-ae="dialog-confirm"></button>
+      </div>
+    </div>`;
+  document.body.appendChild(dialogLayer);
+
   const previewExit = document.createElement("button");
   previewExit.type = "button";
   previewExit.id = "ae-preview-exit";
@@ -1576,7 +1607,9 @@ function createPanel({
   hotspotDropPreview.hidden = true;
   viewer.container.appendChild(hotspotDropPreview);
 
-  const $ = (name) => panel.querySelector(`[data-ae="${name}"]`) || workspaceLayer.querySelector(`[data-ae="${name}"]`);
+  const $ = (name) => panel.querySelector(`[data-ae="${name}"]`)
+    || workspaceLayer.querySelector(`[data-ae="${name}"]`)
+    || dialogLayer.querySelector(`[data-ae="${name}"]`);
   const els = {
     headerScene: $("header-scene"),
     headerHotspot: $("header-hotspot"),
@@ -1700,6 +1733,13 @@ function createPanel({
     imageUpload: $("image-upload"),
     imageRefresh: $("image-refresh"),
     imageAddScenes: $("image-add-scenes"),
+    imageAddAllUnused: $("image-add-all-unused"),
+    refreshEditor: $("refresh-editor"),
+    dialogTitle: $("dialog-title"),
+    dialogMessage: $("dialog-message"),
+    dialogError: $("dialog-error"),
+    dialogCancel: $("dialog-cancel"),
+    dialogConfirm: $("dialog-confirm"),
     imageFileInput: $("image-file-input"),
     imageHelp: $("image-help"),
     imageStatus: $("image-status"),
@@ -1848,6 +1888,55 @@ function createPanel({
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   });
+
+  /* نافذة تأكيد عربية مدمجة قابلة لإعادة الاستخدام. */
+  let dialogState = null;
+  const closeDialog = () => {
+    if (!dialogState) return;
+    const previousFocus = dialogState.previousFocus;
+    dialogState = null;
+    dialogLayer.hidden = true;
+    document.body.classList.remove("ae-dialog-open");
+    if (previousFocus && typeof previousFocus.focus === "function") previousFocus.focus();
+  };
+  const openDialog = ({ title, message, confirmLabel, cancelLabel, confirmDanger = false, onConfirm, onCancel }) => {
+    els.dialogTitle.textContent = title;
+    els.dialogMessage.textContent = message;
+    els.dialogError.hidden = true;
+    els.dialogError.textContent = "";
+    els.dialogConfirm.textContent = confirmLabel;
+    els.dialogCancel.textContent = cancelLabel;
+    els.dialogConfirm.disabled = false;
+    els.dialogCancel.disabled = false;
+    els.dialogConfirm.classList.toggle("ae-button--danger", confirmDanger);
+    els.dialogConfirm.classList.toggle("ae-publish-button", !confirmDanger);
+    dialogState = { onConfirm, onCancel, previousFocus: document.activeElement };
+    dialogLayer.hidden = false;
+    document.body.classList.add("ae-dialog-open");
+    requestAnimationFrame(() => els.dialogConfirm.focus());
+  };
+  const cancelDialog = () => {
+    if (!dialogState || els.dialogCancel.disabled) return;
+    const handler = dialogState.onCancel;
+    closeDialog();
+    handler?.();
+  };
+  els.dialogCancel.addEventListener("click", cancelDialog);
+  els.dialogConfirm.addEventListener("click", () => dialogState?.onConfirm?.());
+  dialogLayer.addEventListener("click", (event) => {
+    if (event.target === dialogLayer) cancelDialog();
+  });
+  dialogLayer.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelDialog(); return; }
+    if (event.key !== "Tab") return;
+    const focusable = [els.dialogCancel, els.dialogConfirm].filter((button) => !button.disabled);
+    if (!focusable.length) { event.preventDefault(); return; }
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  });
+
   els.openMapWorkspace.addEventListener("click", (event) => openWorkspace("relationship", event.currentTarget));
   els.openImageWorkspace.addEventListener("click", (event) => openWorkspace("images", event.currentTarget));
   els.mapZoomIn.addEventListener("click", () => { relationshipMapZoom = Math.min(2, relationshipMapZoom + 0.15); applyRelationshipMapZoom(); });
@@ -2058,14 +2147,23 @@ function createPanel({
   let deferredAnalysisTimer = null;
   let deferredTechnicalTimer = null;
   let deferredHotspotPersistTimer = null;
-  let draftSaveSequence = 0;
-  let lastQueuedDraft = "";
-  let lastServerDraft = "";
+  // مصدر الحقيقة الوحيد لمراجعة الحفظ على الخادم وحالة "غير محفوظ".
+  const revisionTracker = createSaveRevisionTracker();
   let failedDraft = null;
   let localDraftSaved = false;
   let serverDraftSaved = false;
   let draftHasDurableCopy = false;
   let draftValidationValid = true;
+  let bulkAddInProgress = false;
+
+  // خط الأساس "المحفوظ": مسودة الخادم عند الإقلاع هي حالة محفوظة بالفعل، وكذلك
+  // حين لا يتوفّر خادم أصلًا (لا شيء يُحفظ عليه). أما مسودة المتصفح المحلية غير
+  // المؤكَّدة على خادم متاح فتبقى "غير محفوظة" حتى يؤكّدها الخادم.
+  if (draftSource !== "browser" || !localPublishingAvailable) {
+    revisionTracker.seedSaved(JSON.stringify(model.toConfiguration()));
+  }
+  const isEditorDirty = () =>
+    revisionTracker.isDirty(JSON.stringify(model.toConfiguration()));
   const history = [];
   let historyIndex = -1;
   let historyRestoring = false;
@@ -2550,13 +2648,13 @@ function createPanel({
       });
       const result = await response.json().catch(() => null);
       if (!response.ok || !result?.ok) throw new Error(result?.error || `HTTP ${response.status}`);
-      if (sequence !== draftSaveSequence) return;
+      // استجابة متأخرة سبقتها تغييرات أحدث: لا تمسح حالة "غير محفوظ".
+      if (!revisionTracker.confirmSave(sequence, serialized)) return;
       failedDraft = null;
       serverDraftSaved = true;
-      lastServerDraft = serialized;
       updateDraftSafetyStatus();
     } catch (error) {
-      if (sequence !== draftSaveSequence) return;
+      if (!revisionTracker.isCurrent(sequence)) return;
       failedDraft = { draft, serialized };
       serverDraftSaved = false;
       updateDraftSafetyStatus();
@@ -2565,19 +2663,18 @@ function createPanel({
 
   function scheduleDraftSave(draft) {
     const serialized = JSON.stringify(draft);
-    if (serialized === lastServerDraft && !failedDraft) {
+    if (revisionTracker.isSaved(serialized) && !failedDraft) {
       serverDraftSaved = true;
       updateDraftSafetyStatus();
       return;
     }
-    if (serialized === lastQueuedDraft && !failedDraft) {
+    if (revisionTracker.isQueued(serialized) && !failedDraft) {
       updateDraftSafetyStatus();
       return;
     }
-    lastQueuedDraft = serialized;
     failedDraft = null;
     serverDraftSaved = false;
-    const sequence = ++draftSaveSequence;
+    const sequence = revisionTracker.beginSave(serialized);
     clearTimeout(draftSaveTimer);
     updateDraftSafetyStatus();
     if (!localPublishingAvailable) {
@@ -2622,6 +2719,71 @@ function createPanel({
       deferredDraftTimer = null;
       updateDraftState();
     }, delay);
+  }
+
+  /** يفرّغ أي تغيير مؤجَّل (debounce) فورًا حتى يعكس السجل والمراجعة أحدث حالة. */
+  function flushPendingDraftState() {
+    if (!deferredDraftTimer) return;
+    clearTimeout(deferredDraftTimer);
+    deferredDraftTimer = null;
+    updateDraftState();
+  }
+
+  /**
+   * يفرّغ التغييرات المؤجَّلة ثم يحفظ أحدث مراجعة على الخادم وينتظر تأكيدها.
+   * يرمي خطأً إذا لم تُؤكَّد أحدث مراجعة (فشل الحفظ أو سبقتها مراجعة أحدث)،
+   * حتى لا يُعاد التحميل فوق عمل غير محفوظ.
+   */
+  async function flushAndSaveLatest() {
+    flushPendingDraftState();
+    const draft = model.toConfiguration();
+    const serialized = JSON.stringify(draft);
+    if (revisionTracker.isSaved(serialized)) return;
+    if (!localPublishingAvailable) throw new Error("الحفظ على الخادم غير متاح.");
+    clearTimeout(draftSaveTimer);
+    const sequence = revisionTracker.beginSave(serialized);
+    failedDraft = null;
+    serverDraftSaved = false;
+    updateDraftSafetyStatus();
+    await saveDraftToServer(draft, serialized, sequence);
+    if (!revisionTracker.isSaved(JSON.stringify(model.toConfiguration()))) {
+      throw new Error("لم تُؤكَّد أحدث مراجعة.");
+    }
+  }
+
+  async function saveThenReload() {
+    els.dialogConfirm.disabled = true;
+    els.dialogCancel.disabled = true;
+    els.dialogError.hidden = true;
+    els.dialogConfirm.textContent = "جارٍ الحفظ…";
+    try {
+      await flushAndSaveLatest();
+      location.reload();
+    } catch {
+      els.dialogConfirm.disabled = false;
+      els.dialogCancel.disabled = false;
+      els.dialogConfirm.textContent = "حفظ التغييرات ثم التحديث";
+      els.dialogError.hidden = false;
+      els.dialogError.textContent = "تعذّر حفظ التغييرات. لم يتم تحديث الصفحة لحماية عملك.";
+    }
+  }
+
+  /* تحديث/إعادة تحميل يتحكّم به المحرر: عند وجود تغييرات غير محفوظة نعرض حوارًا
+   * عربيًا بدل إعادة التحميل الفوري. الحفظ التلقائي عبر beforeunload لا يكفي هنا
+   * لأنه لا يوفّر زر "حفظ ثم تحديث". */
+  function requestEditorReload() {
+    if (!isEditorDirty()) {
+      location.reload();
+      return;
+    }
+    openDialog({
+      title: "توجد تغييرات غير محفوظة",
+      message: "لديك تغييرات لم يكتمل حفظها. تحديث الصفحة الآن قد يؤدي إلى فقدانها.",
+      cancelLabel: "البقاء وعدم التحديث",
+      confirmLabel: "حفظ التغييرات ثم التحديث",
+      onCancel: () => {},
+      onConfirm: () => { saveThenReload(); },
+    });
   }
 
   function scheduleTourAnalysis(delay = 240) {
@@ -3684,10 +3846,12 @@ function createPanel({
     location.reload();
   });
 
+  els.refreshEditor.addEventListener("click", () => requestEditorReload());
+
   els.saveRetry.addEventListener("click", () => {
     if (!failedDraft) return;
     const retry = failedDraft;
-    const sequence = ++draftSaveSequence;
+    const sequence = revisionTracker.beginSave(retry.serialized);
     failedDraft = null;
     saveDraftToServer(retry.draft, retry.serialized, sequence);
   });
@@ -3695,13 +3859,16 @@ function createPanel({
   window.addEventListener("online", () => {
     if (!failedDraft || !localPublishingAvailable) return;
     const retry = failedDraft;
-    const sequence = ++draftSaveSequence;
+    const sequence = revisionTracker.beginSave(retry.serialized);
     failedDraft = null;
     saveDraftToServer(retry.draft, retry.serialized, sequence);
   });
 
+  // حماية أصلية من المتصفح: تُظهَر التحذير القياسي طالما تختلف النسخة الحالية عن
+  // آخر مسودة أكّد الخادم حفظها — أي عند وجود تغييرات غير محفوظة أو قيد الحفظ أو
+  // فشل حفظها. لا نخصّص نص التحذير لأن المتصفحات الحديثة تتجاهله.
   window.addEventListener("beforeunload", (event) => {
-    if (draftHasDurableCopy) return;
+    if (!isEditorDirty()) return;
     event.preventDefault();
     event.returnValue = "";
   });
@@ -4638,6 +4805,26 @@ function createPanel({
       ? `تم تحديد ${selectedImages.size} صور.`
       : "لا توجد صور محددة.";
     accordion.setSummary("images", `${records.length} صور · ${count("broken") + count("missing")} مشكلات`);
+    updateBulkUnusedButton();
+  }
+
+  /** عدد الصور غير المستخدمة القابلة للتحويل إلى مشاهد الآن. */
+  function addableUnusedCount() {
+    return countAddableUnusedImages(managedImages, model.nodes.map((scene) => scene.panorama));
+  }
+
+  /** يحدّث حالة زر "إضافة كل الصور غير المستخدمة كمشاهد" وعدده ورسالته. */
+  function updateBulkUnusedButton() {
+    const count = addableUnusedCount();
+    els.imageAddAllUnused.disabled = !localPublishingAvailable || bulkAddInProgress || count === 0;
+    els.imageAddAllUnused.textContent = count > 0
+      ? `إضافة كل الصور غير المستخدمة كمشاهد (${count})`
+      : "إضافة كل الصور غير المستخدمة كمشاهد";
+    els.imageAddAllUnused.title = !localPublishingAvailable
+      ? "إدارة الصور معطّلة في الموقع المنشور."
+      : count === 0
+        ? "لا توجد صور غير مستخدمة."
+        : "";
   }
 
   function renderImageManager() {
@@ -4685,9 +4872,7 @@ function createPanel({
     }).join("");
   }
 
-  function pathName(filename) {
-    return String(filename || "مشهد جديد").replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim() || "مشهد جديد";
-  }
+  const pathName = sceneNameFromFilename;
 
   async function imageApi(action, options = {}) {
     const response = await fetch(`/__beit-nhar-8/images/${action}`, options);
@@ -4782,13 +4967,37 @@ function createPanel({
     scheduleTourAnalysis();
   }
 
-  function uniqueSceneId(filename) {
-    const base = String(filename || "scene").normalize("NFKD").toLowerCase()
-      .replace(/\.[^.]+$/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "scene";
-    let id = base;
-    let suffix = 2;
-    while (model.getNode(id)) id = `${base}-${suffix++}`;
-    return id;
+  /**
+   * يطبّق دفعة إضافة مشاهد كعملية ذرّية واحدة: خطوة تراجع/إعادة واحدة، حفظ عبر
+   * خط الأنابيب القائم، ومنع الحالة الجزئية عبر الاستعادة عند الفشل.
+   */
+  function applySceneAdditions(additions) {
+    if (!additions.length) return 0;
+    flushPendingDraftState();
+    const previousConfiguration = model.toConfiguration();
+    // ضمان خط أساس للتراجع حتى لو كانت هذه أول عملية في الجلسة.
+    if (historyIndex < 0) observeHistory(previousConfiguration);
+    try {
+      for (const scene of additions) {
+        if (!model.addScene(scene)) throw new Error(`تعذّر إنشاء المشهد ${scene.id}`);
+      }
+    } catch (error) {
+      model.replaceConfiguration(previousConfiguration);
+      persistFilmstripSettings(model.nodes, { filmstrip: model.getFilmstripSettings() });
+      tour.setNodes(viewerSafeNodes(model), currentNodeId() || model.nodes[0]?.id);
+      sceneFilmstrip.update({ immediate: true });
+      render();
+      renderImageManager();
+      throw error;
+    }
+    tour.setNodes(viewerSafeNodes(model), tour.getCurrentNode()?.id || model.nodes[0]?.id);
+    persistFilmstripSettings(model.nodes, { filmstrip: model.getFilmstripSettings() });
+    sceneFilmstrip.update({ immediate: true });
+    forcedHistoryKey = "scene-additions"; // إدخال سجل واحد غير قابل للدمج
+    render();
+    renderImageManager();
+    updateDraftState(); // خطوة سجل واحدة + حفظ محلي + جدولة حفظ على الخادم
+    return additions.length;
   }
 
   els.imageSearch.addEventListener("input", renderImageManager);
@@ -4869,30 +5078,88 @@ function createPanel({
   });
 
   els.imageAddScenes.addEventListener("click", () => {
-    const additions = managedImages.filter((image) => selectedImages.has(image.url) && image.valid && image.hasThumbnail);
-    if (!additions.length) {
-      setImageStatus("اختر صورة صالحة واحدة على الأقل.", "error");
-      return;
-    }
-    for (const image of additions) {
+    const used = new Set(model.nodes.map((scene) => scene.panorama));
+    const taken = new Set(model.listNodeIds());
+    const selected = managedImages.filter((image) =>
+      selectedImages.has(image.url) && image.valid && image.hasThumbnail && !used.has(image.url));
+    const additions = selected.map((image) => {
       const nameInput = els.imageManager.querySelector(`[data-image-name="${CSS.escape(image.url)}"]`);
-      model.addScene({
-        id: uniqueSceneId(image.name),
+      return buildSceneObject({
+        id: allocateSceneId(image.name, taken),
         name: nameInput?.value.trim() || pathName(image.name),
         panorama: image.url,
         thumbnail: image.thumbnail,
-        initialView: { yaw: "0deg", pitch: "0deg", zoom: 50 },
-        viewSettings: cloneTourConfiguration(DEFAULT_SCENE_SETTINGS),
-        links: [],
+        sceneSettings: DEFAULT_SCENE_SETTINGS,
+        cloneSettings: cloneTourConfiguration,
       });
-      selectedImages.delete(image.url);
+    });
+    if (!additions.length) {
+      setImageStatus("اختر صورة صالحة غير مستخدمة واحدة على الأقل.", "error");
+      return;
     }
-    tour.setNodes(viewerSafeNodes(model), tour.getCurrentNode()?.id || model.nodes[0]?.id);
-    persistFilmstripSettings(model.nodes, { filmstrip: model.getFilmstripSettings() });
-    sceneFilmstrip.update({ immediate: true });
-    render();
-    renderImageManager();
-    setImageStatus(`أُضيف ${additions.length} مشهد إلى المسودة. لم يُنشر بعد.`, "success");
+    try {
+      const added = applySceneAdditions(additions);
+      for (const image of selected) selectedImages.delete(image.url);
+      setImageStatus(`أُضيف ${added} مشهد إلى المسودة. لم يُنشر بعد.`, "success");
+    } catch (error) {
+      setImageStatus(`تعذّرت إضافة المشاهد: ${error.message}`, "error");
+    }
+  });
+
+  function confirmBulkAddUnused(count) {
+    return new Promise((resolve) => {
+      openDialog({
+        title: "إضافة كل الصور غير المستخدمة كمشاهد",
+        message: `سيتم تحويل ${count} صور غير مستخدمة إلى مشاهد جديدة. هل تريد المتابعة؟`,
+        cancelLabel: "إلغاء",
+        confirmLabel: "إضافة المشاهد",
+        onCancel: () => resolve(false),
+        onConfirm: () => { closeDialog(); resolve(true); },
+      });
+    });
+  }
+
+  els.imageAddAllUnused.addEventListener("click", async () => {
+    if (bulkAddInProgress) return; // منع التفعيل المزدوج أثناء التنفيذ
+    if (!localPublishingAvailable) {
+      setImageStatus("إدارة الصور معطّلة في الموقع المنشور.", "error");
+      return;
+    }
+    // إعادة حساب الصور غير المستخدمة قبل الحوار مباشرةً.
+    if (addableUnusedCount() === 0) {
+      updateBulkUnusedButton();
+      setImageStatus("لا توجد صور غير مستخدمة.", "");
+      note("لا توجد صور غير مستخدمة.");
+      return;
+    }
+    const confirmed = await confirmBulkAddUnused(addableUnusedCount());
+    if (!confirmed || bulkAddInProgress) return;
+    bulkAddInProgress = true;
+    updateBulkUnusedButton();
+    try {
+      // إعادة حساب مرة أخرى قبل التطبيق: تجاوز أي صور صارت مستخدمة بأمان.
+      const additions = buildUnusedSceneAdditions({
+        images: managedImages,
+        usedPanoramaUrls: model.nodes.map((scene) => scene.panorama),
+        existingSceneIds: model.listNodeIds(),
+        sceneSettings: DEFAULT_SCENE_SETTINGS,
+        cloneSettings: cloneTourConfiguration,
+      });
+      if (!additions.length) {
+        setImageStatus("لا توجد صور غير مستخدمة.", "");
+        note("لا توجد صور غير مستخدمة.");
+        return;
+      }
+      const added = applySceneAdditions(additions);
+      for (const scene of additions) selectedImages.delete(scene.panorama);
+      setImageStatus(`تمت إضافة ${added} مشاهد بنجاح.`, "success");
+      note(`تمت إضافة ${added} مشاهد بنجاح.`);
+    } catch (error) {
+      setImageStatus(`تعذّرت إضافة المشاهد؛ لم تتغيّر المسودة: ${error.message}`, "error");
+    } finally {
+      bulkAddInProgress = false;
+      updateBulkUnusedButton();
+    }
   });
 
   els.imageManager.addEventListener("click", async (event) => {
@@ -5577,7 +5844,9 @@ export async function initArrowEditor({
   // The server draft is authoritative on the local editor. Falling back to
   // browser storage preserves offline recovery without allowing an older
   // browser-local copy to overwrite a newer server draft on page load.
-  const canonicalDraft = await loadServerDraftConfiguration() || loadDraftConfiguration();
+  const serverDraft = await loadServerDraftConfiguration();
+  const canonicalDraft = serverDraft || loadDraftConfiguration();
+  const draftSource = serverDraft ? "server" : canonicalDraft ? "browser" : "none";
   if (canonicalDraft) {
     applyDraftConfiguration(canonicalDraft, nodes, tourSettings);
   } else {
@@ -5606,6 +5875,7 @@ export async function initArrowEditor({
     nadirCover,
     sceneFilmstrip,
     publishedConfig,
+    draftSource,
   });
   nadirCover.update();
   sceneFilmstrip.update({ immediate: true });

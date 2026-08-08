@@ -1726,6 +1726,123 @@ async function copyLanUrl(text, clipboard, documentRef) {
   }
 }
 
+// src/beit-nhar-8/editor-actions.js
+function sceneIdBase(filename) {
+  return String(filename || "scene").normalize("NFKD").toLowerCase().replace(/\.[^.]+$/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "scene";
+}
+function allocateSceneId(filename, takenIds) {
+  const base = sceneIdBase(filename);
+  let id = base;
+  let suffix = 2;
+  while (takenIds.has(id)) id = `${base}-${suffix++}`;
+  takenIds.add(id);
+  return id;
+}
+function sceneNameFromFilename(filename) {
+  return String(filename || "\u0645\u0634\u0647\u062F \u062C\u062F\u064A\u062F").replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim() || "\u0645\u0634\u0647\u062F \u062C\u062F\u064A\u062F";
+}
+function buildSceneObject({
+  id,
+  name,
+  panorama,
+  thumbnail,
+  sceneSettings,
+  cloneSettings = (value) => value
+}) {
+  return {
+    id,
+    name,
+    panorama,
+    thumbnail,
+    initialView: { yaw: "0deg", pitch: "0deg", zoom: 50 },
+    viewSettings: cloneSettings(sceneSettings),
+    links: []
+  };
+}
+function isAddableUnusedImage(image, usedPanoramaUrls) {
+  return !!image && !!image.valid && !!image.hasThumbnail && !usedPanoramaUrls.has(image.url);
+}
+function countAddableUnusedImages(images, usedPanoramaUrls) {
+  const used = usedPanoramaUrls instanceof Set ? usedPanoramaUrls : new Set(usedPanoramaUrls);
+  let count = 0;
+  for (const image of images || []) {
+    if (isAddableUnusedImage(image, used)) count += 1;
+  }
+  return count;
+}
+function buildUnusedSceneAdditions({
+  images,
+  usedPanoramaUrls,
+  existingSceneIds,
+  sceneSettings,
+  cloneSettings = (value) => value
+}) {
+  const used = new Set(usedPanoramaUrls);
+  const taken = new Set(existingSceneIds);
+  const additions = [];
+  for (const image of images || []) {
+    if (!isAddableUnusedImage(image, used)) continue;
+    additions.push(
+      buildSceneObject({
+        id: allocateSceneId(image.name, taken),
+        name: sceneNameFromFilename(image.name),
+        panorama: image.url,
+        thumbnail: image.thumbnail,
+        sceneSettings,
+        cloneSettings
+      })
+    );
+    used.add(image.url);
+  }
+  return additions;
+}
+function createSaveRevisionTracker(initialSavedRevision = null) {
+  let sequence = 0;
+  let queued = null;
+  let saved = initialSavedRevision;
+  return {
+    get savedRevision() {
+      return saved;
+    },
+    get queuedRevision() {
+      return queued;
+    },
+    /** يثبّت خط الأساس المحفوظ (عند الإقلاع من مسودة الخادم أو بعد النشر). */
+    seedSaved(serialized) {
+      saved = serialized;
+    },
+    isSaved(serialized) {
+      return saved !== null && serialized === saved;
+    },
+    isQueued(serialized) {
+      return queued !== null && serialized === queued;
+    },
+    /** يبدأ محاولة حفظ جديدة: يسجّل أحدث نسخة مُدرجة ويعيد معرّف تسلسلها. */
+    beginSave(serialized) {
+      queued = serialized;
+      sequence += 1;
+      return sequence;
+    },
+    /** هل هذا المعرّف التسلسلي لا يزال الأحدث؟ (لتجاهل الاستجابات المتأخرة) */
+    isCurrent(seq) {
+      return seq === sequence;
+    },
+    /**
+     * يؤكّد نجاح حفظ نسخة. يمسح حالة "غير محفوظ" فقط إذا كان هذا التأكيد
+     * للأحدث؛ وإلا يتجاهله ويعيد false. يعيد true عند التطبيق الفعلي.
+     */
+    confirmSave(seq, serialized) {
+      if (seq !== sequence) return false;
+      saved = serialized;
+      return true;
+    },
+    /** النسخة الحالية غير محفوظة إن اختلفت عن آخر نسخة أكّدها الخادم. */
+    isDirty(currentSerialized) {
+      return currentSerialized !== saved;
+    }
+  };
+}
+
 // src/beit-nhar-8/arrow-editor.js
 var LOOPBACK_EDITOR_HOSTS = ["localhost", "127.0.0.1", "0.0.0.0", "::1"];
 var isLoopbackHostname = (hostname = location.hostname) => LOOPBACK_EDITOR_HOSTS.includes(hostname);
@@ -2676,7 +2793,8 @@ function createPanel({
   nav,
   nadirCover,
   sceneFilmstrip,
-  publishedConfig
+  publishedConfig,
+  draftSource = "none"
 }) {
   let selectedIndex = 0;
   let selectedHotspotId = null;
@@ -2732,6 +2850,7 @@ function createPanel({
           <button type="button" data-ae="import-backup">\u0627\u0633\u062A\u064A\u0631\u0627\u062F \u0646\u0633\u062E\u0629 \u0627\u062D\u062A\u064A\u0627\u0637\u064A\u0629</button>
           <input type="file" data-ae="import-file" accept="application/json,.json" hidden>
           <button type="button" data-ae="open-network">\u0641\u062A\u062D \u0639\u0644\u0649 \u0627\u0644\u0647\u0627\u062A\u0641 \xB7 \u0631\u0645\u0632 QR</button>
+          <button type="button" data-ae="refresh-editor">\u062A\u062D\u062F\u064A\u062B \u0627\u0644\u0635\u0641\u062D\u0629</button>
           <button type="button" class="ae-publish-button" data-ae="publish">\u0646\u0634\u0631 \u0627\u0644\u062A\u063A\u064A\u064A\u0631\u0627\u062A</button>
           <button type="button" class="ae-button--danger" data-ae="restore-published">\u0627\u0633\u062A\u0639\u0627\u062F\u0629 \u0627\u0644\u0646\u0633\u062E\u0629 \u0627\u0644\u0645\u0646\u0634\u0648\u0631\u0629</button>
         </div>
@@ -2943,6 +3062,9 @@ function createPanel({
           <button type="button" data-ae="open-image-workspace">\u0641\u062A\u062D \u0645\u0643\u062A\u0628\u0629 \u0627\u0644\u0635\u0648\u0631</button>
           <button type="button" data-ae="open-image-approval">\u0627\u0639\u062A\u0645\u0627\u062F \u0635\u0648\u0631 \u0627\u0644\u0625\u0646\u062A\u0627\u062C</button>
         </div>
+        <div class="ae-actions ae-assets-bulk">
+          <button type="button" data-ae="image-add-all-unused">\u0625\u0636\u0627\u0641\u0629 \u0643\u0644 \u0627\u0644\u0635\u0648\u0631 \u063A\u064A\u0631 \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645\u0629 \u0643\u0645\u0634\u0627\u0647\u062F</button>
+        </div>
       </div>
 
       <div class="ae-sep" data-section-start="scene-view">\u0625\u0639\u062F\u0627\u062F\u0627\u062A \u0627\u0644\u062A\u0643\u0628\u064A\u0631</div>
@@ -3113,6 +3235,20 @@ function createPanel({
       <p class="ae-network-status" data-ae="network-status" role="status" aria-live="polite"></p>
     </section>`;
   document.body.appendChild(workspaceLayer);
+  const dialogLayer = document.createElement("div");
+  dialogLayer.className = "ae-dialog-layer";
+  dialogLayer.hidden = true;
+  dialogLayer.innerHTML = `
+    <div class="ae-dialog" role="dialog" aria-modal="true" aria-labelledby="ae-dialog-title" aria-describedby="ae-dialog-message" tabindex="-1">
+      <h2 id="ae-dialog-title" data-ae="dialog-title"></h2>
+      <p id="ae-dialog-message" data-ae="dialog-message"></p>
+      <p class="ae-dialog-error" data-ae="dialog-error" role="alert" hidden></p>
+      <div class="ae-actions ae-dialog-actions">
+        <button type="button" data-ae="dialog-cancel"></button>
+        <button type="button" class="ae-publish-button" data-ae="dialog-confirm"></button>
+      </div>
+    </div>`;
+  document.body.appendChild(dialogLayer);
   const previewExit = document.createElement("button");
   previewExit.type = "button";
   previewExit.id = "ae-preview-exit";
@@ -3133,7 +3269,7 @@ function createPanel({
   hotspotDropPreview.setAttribute("aria-hidden", "true");
   hotspotDropPreview.hidden = true;
   viewer.container.appendChild(hotspotDropPreview);
-  const $ = (name) => panel.querySelector(`[data-ae="${name}"]`) || workspaceLayer.querySelector(`[data-ae="${name}"]`);
+  const $ = (name) => panel.querySelector(`[data-ae="${name}"]`) || workspaceLayer.querySelector(`[data-ae="${name}"]`) || dialogLayer.querySelector(`[data-ae="${name}"]`);
   const els = {
     headerScene: $("header-scene"),
     headerHotspot: $("header-hotspot"),
@@ -3257,6 +3393,13 @@ function createPanel({
     imageUpload: $("image-upload"),
     imageRefresh: $("image-refresh"),
     imageAddScenes: $("image-add-scenes"),
+    imageAddAllUnused: $("image-add-all-unused"),
+    refreshEditor: $("refresh-editor"),
+    dialogTitle: $("dialog-title"),
+    dialogMessage: $("dialog-message"),
+    dialogError: $("dialog-error"),
+    dialogCancel: $("dialog-cancel"),
+    dialogConfirm: $("dialog-confirm"),
     imageFileInput: $("image-file-input"),
     imageHelp: $("image-help"),
     imageStatus: $("image-status"),
@@ -3397,6 +3540,65 @@ function createPanel({
     if (event.key !== "Tab" || !activeWorkspace) return;
     const focusable = [...workspacePanel(activeWorkspace).querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex='-1'])")].filter((element) => !element.hidden && element.getClientRects().length);
     if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
+  let dialogState = null;
+  const closeDialog = () => {
+    if (!dialogState) return;
+    const previousFocus = dialogState.previousFocus;
+    dialogState = null;
+    dialogLayer.hidden = true;
+    document.body.classList.remove("ae-dialog-open");
+    if (previousFocus && typeof previousFocus.focus === "function") previousFocus.focus();
+  };
+  const openDialog = ({ title, message, confirmLabel, cancelLabel, confirmDanger = false, onConfirm, onCancel }) => {
+    els.dialogTitle.textContent = title;
+    els.dialogMessage.textContent = message;
+    els.dialogError.hidden = true;
+    els.dialogError.textContent = "";
+    els.dialogConfirm.textContent = confirmLabel;
+    els.dialogCancel.textContent = cancelLabel;
+    els.dialogConfirm.disabled = false;
+    els.dialogCancel.disabled = false;
+    els.dialogConfirm.classList.toggle("ae-button--danger", confirmDanger);
+    els.dialogConfirm.classList.toggle("ae-publish-button", !confirmDanger);
+    dialogState = { onConfirm, onCancel, previousFocus: document.activeElement };
+    dialogLayer.hidden = false;
+    document.body.classList.add("ae-dialog-open");
+    requestAnimationFrame(() => els.dialogConfirm.focus());
+  };
+  const cancelDialog = () => {
+    if (!dialogState || els.dialogCancel.disabled) return;
+    const handler = dialogState.onCancel;
+    closeDialog();
+    handler?.();
+  };
+  els.dialogCancel.addEventListener("click", cancelDialog);
+  els.dialogConfirm.addEventListener("click", () => dialogState?.onConfirm?.());
+  dialogLayer.addEventListener("click", (event) => {
+    if (event.target === dialogLayer) cancelDialog();
+  });
+  dialogLayer.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelDialog();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const focusable = [els.dialogCancel, els.dialogConfirm].filter((button) => !button.disabled);
+    if (!focusable.length) {
+      event.preventDefault();
+      return;
+    }
     const first = focusable[0];
     const last = focusable.at(-1);
     if (event.shiftKey && document.activeElement === first) {
@@ -3615,14 +3817,17 @@ function createPanel({
   let deferredAnalysisTimer = null;
   let deferredTechnicalTimer = null;
   let deferredHotspotPersistTimer = null;
-  let draftSaveSequence = 0;
-  let lastQueuedDraft = "";
-  let lastServerDraft = "";
+  const revisionTracker = createSaveRevisionTracker();
   let failedDraft = null;
   let localDraftSaved = false;
   let serverDraftSaved = false;
   let draftHasDurableCopy = false;
   let draftValidationValid = true;
+  let bulkAddInProgress = false;
+  if (draftSource !== "browser" || !localPublishingAvailable) {
+    revisionTracker.seedSaved(JSON.stringify(model.toConfiguration()));
+  }
+  const isEditorDirty = () => revisionTracker.isDirty(JSON.stringify(model.toConfiguration()));
   const history = [];
   let historyIndex = -1;
   let historyRestoring = false;
@@ -4071,13 +4276,12 @@ ${message}`);
       });
       const result = await response.json().catch(() => null);
       if (!response.ok || !result?.ok) throw new Error(result?.error || `HTTP ${response.status}`);
-      if (sequence !== draftSaveSequence) return;
+      if (!revisionTracker.confirmSave(sequence, serialized)) return;
       failedDraft = null;
       serverDraftSaved = true;
-      lastServerDraft = serialized;
       updateDraftSafetyStatus();
     } catch (error) {
-      if (sequence !== draftSaveSequence) return;
+      if (!revisionTracker.isCurrent(sequence)) return;
       failedDraft = { draft, serialized };
       serverDraftSaved = false;
       updateDraftSafetyStatus();
@@ -4085,19 +4289,18 @@ ${message}`);
   }
   function scheduleDraftSave(draft) {
     const serialized = JSON.stringify(draft);
-    if (serialized === lastServerDraft && !failedDraft) {
+    if (revisionTracker.isSaved(serialized) && !failedDraft) {
       serverDraftSaved = true;
       updateDraftSafetyStatus();
       return;
     }
-    if (serialized === lastQueuedDraft && !failedDraft) {
+    if (revisionTracker.isQueued(serialized) && !failedDraft) {
       updateDraftSafetyStatus();
       return;
     }
-    lastQueuedDraft = serialized;
     failedDraft = null;
     serverDraftSaved = false;
-    const sequence = ++draftSaveSequence;
+    const sequence = revisionTracker.beginSave(serialized);
     clearTimeout(draftSaveTimer);
     updateDraftSafetyStatus();
     if (!localPublishingAvailable) {
@@ -4136,6 +4339,61 @@ ${message}`);
       deferredDraftTimer = null;
       updateDraftState();
     }, delay);
+  }
+  function flushPendingDraftState() {
+    if (!deferredDraftTimer) return;
+    clearTimeout(deferredDraftTimer);
+    deferredDraftTimer = null;
+    updateDraftState();
+  }
+  async function flushAndSaveLatest() {
+    flushPendingDraftState();
+    const draft = model.toConfiguration();
+    const serialized = JSON.stringify(draft);
+    if (revisionTracker.isSaved(serialized)) return;
+    if (!localPublishingAvailable) throw new Error("\u0627\u0644\u062D\u0641\u0638 \u0639\u0644\u0649 \u0627\u0644\u062E\u0627\u062F\u0645 \u063A\u064A\u0631 \u0645\u062A\u0627\u062D.");
+    clearTimeout(draftSaveTimer);
+    const sequence = revisionTracker.beginSave(serialized);
+    failedDraft = null;
+    serverDraftSaved = false;
+    updateDraftSafetyStatus();
+    await saveDraftToServer(draft, serialized, sequence);
+    if (!revisionTracker.isSaved(JSON.stringify(model.toConfiguration()))) {
+      throw new Error("\u0644\u0645 \u062A\u064F\u0624\u0643\u064E\u0651\u062F \u0623\u062D\u062F\u062B \u0645\u0631\u0627\u062C\u0639\u0629.");
+    }
+  }
+  async function saveThenReload() {
+    els.dialogConfirm.disabled = true;
+    els.dialogCancel.disabled = true;
+    els.dialogError.hidden = true;
+    els.dialogConfirm.textContent = "\u062C\u0627\u0631\u064D \u0627\u0644\u062D\u0641\u0638\u2026";
+    try {
+      await flushAndSaveLatest();
+      location.reload();
+    } catch {
+      els.dialogConfirm.disabled = false;
+      els.dialogCancel.disabled = false;
+      els.dialogConfirm.textContent = "\u062D\u0641\u0638 \u0627\u0644\u062A\u063A\u064A\u064A\u0631\u0627\u062A \u062B\u0645 \u0627\u0644\u062A\u062D\u062F\u064A\u062B";
+      els.dialogError.hidden = false;
+      els.dialogError.textContent = "\u062A\u0639\u0630\u0651\u0631 \u062D\u0641\u0638 \u0627\u0644\u062A\u063A\u064A\u064A\u0631\u0627\u062A. \u0644\u0645 \u064A\u062A\u0645 \u062A\u062D\u062F\u064A\u062B \u0627\u0644\u0635\u0641\u062D\u0629 \u0644\u062D\u0645\u0627\u064A\u0629 \u0639\u0645\u0644\u0643.";
+    }
+  }
+  function requestEditorReload() {
+    if (!isEditorDirty()) {
+      location.reload();
+      return;
+    }
+    openDialog({
+      title: "\u062A\u0648\u062C\u062F \u062A\u063A\u064A\u064A\u0631\u0627\u062A \u063A\u064A\u0631 \u0645\u062D\u0641\u0648\u0638\u0629",
+      message: "\u0644\u062F\u064A\u0643 \u062A\u063A\u064A\u064A\u0631\u0627\u062A \u0644\u0645 \u064A\u0643\u062A\u0645\u0644 \u062D\u0641\u0638\u0647\u0627. \u062A\u062D\u062F\u064A\u062B \u0627\u0644\u0635\u0641\u062D\u0629 \u0627\u0644\u0622\u0646 \u0642\u062F \u064A\u0624\u062F\u064A \u0625\u0644\u0649 \u0641\u0642\u062F\u0627\u0646\u0647\u0627.",
+      cancelLabel: "\u0627\u0644\u0628\u0642\u0627\u0621 \u0648\u0639\u062F\u0645 \u0627\u0644\u062A\u062D\u062F\u064A\u062B",
+      confirmLabel: "\u062D\u0641\u0638 \u0627\u0644\u062A\u063A\u064A\u064A\u0631\u0627\u062A \u062B\u0645 \u0627\u0644\u062A\u062D\u062F\u064A\u062B",
+      onCancel: () => {
+      },
+      onConfirm: () => {
+        saveThenReload();
+      }
+    });
   }
   function scheduleTourAnalysis(delay = 240) {
     clearTimeout(deferredAnalysisTimer);
@@ -5124,22 +5382,23 @@ ${details}`);
     }
     location.reload();
   });
+  els.refreshEditor.addEventListener("click", () => requestEditorReload());
   els.saveRetry.addEventListener("click", () => {
     if (!failedDraft) return;
     const retry = failedDraft;
-    const sequence = ++draftSaveSequence;
+    const sequence = revisionTracker.beginSave(retry.serialized);
     failedDraft = null;
     saveDraftToServer(retry.draft, retry.serialized, sequence);
   });
   window.addEventListener("online", () => {
     if (!failedDraft || !localPublishingAvailable) return;
     const retry = failedDraft;
-    const sequence = ++draftSaveSequence;
+    const sequence = revisionTracker.beginSave(retry.serialized);
     failedDraft = null;
     saveDraftToServer(retry.draft, retry.serialized, sequence);
   });
   window.addEventListener("beforeunload", (event) => {
-    if (draftHasDurableCopy) return;
+    if (!isEditorDirty()) return;
     event.preventDefault();
     event.returnValue = "";
   });
@@ -6021,6 +6280,16 @@ ${details}`);
     els.imageMissingCount.textContent = String(count("missing"));
     els.imageSelectionSummary.textContent = selectedImages.size ? `\u062A\u0645 \u062A\u062D\u062F\u064A\u062F ${selectedImages.size} \u0635\u0648\u0631.` : "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0648\u0631 \u0645\u062D\u062F\u062F\u0629.";
     accordion.setSummary("images", `${records.length} \u0635\u0648\u0631 \xB7 ${count("broken") + count("missing")} \u0645\u0634\u0643\u0644\u0627\u062A`);
+    updateBulkUnusedButton();
+  }
+  function addableUnusedCount() {
+    return countAddableUnusedImages(managedImages, model.nodes.map((scene) => scene.panorama));
+  }
+  function updateBulkUnusedButton() {
+    const count = addableUnusedCount();
+    els.imageAddAllUnused.disabled = !localPublishingAvailable || bulkAddInProgress || count === 0;
+    els.imageAddAllUnused.textContent = count > 0 ? `\u0625\u0636\u0627\u0641\u0629 \u0643\u0644 \u0627\u0644\u0635\u0648\u0631 \u063A\u064A\u0631 \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645\u0629 \u0643\u0645\u0634\u0627\u0647\u062F (${count})` : "\u0625\u0636\u0627\u0641\u0629 \u0643\u0644 \u0627\u0644\u0635\u0648\u0631 \u063A\u064A\u0631 \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645\u0629 \u0643\u0645\u0634\u0627\u0647\u062F";
+    els.imageAddAllUnused.title = !localPublishingAvailable ? "\u0625\u062F\u0627\u0631\u0629 \u0627\u0644\u0635\u0648\u0631 \u0645\u0639\u0637\u0651\u0644\u0629 \u0641\u064A \u0627\u0644\u0645\u0648\u0642\u0639 \u0627\u0644\u0645\u0646\u0634\u0648\u0631." : count === 0 ? "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0648\u0631 \u063A\u064A\u0631 \u0645\u0633\u062A\u062E\u062F\u0645\u0629." : "";
   }
   function renderImageManager() {
     const local = localPublishingAvailable;
@@ -6062,9 +6331,7 @@ ${details}`);
       </article>`;
     }).join("");
   }
-  function pathName(filename) {
-    return String(filename || "\u0645\u0634\u0647\u062F \u062C\u062F\u064A\u062F").replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim() || "\u0645\u0634\u0647\u062F \u062C\u062F\u064A\u062F";
-  }
+  const pathName = sceneNameFromFilename;
   async function imageApi(action, options = {}) {
     const response = await fetch(`/__beit-nhar-8/images/${action}`, options);
     const result = await response.json().catch(() => null);
@@ -6152,12 +6419,32 @@ ${details}`);
     updateDraftState();
     scheduleTourAnalysis();
   }
-  function uniqueSceneId(filename) {
-    const base = String(filename || "scene").normalize("NFKD").toLowerCase().replace(/\.[^.]+$/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "scene";
-    let id = base;
-    let suffix = 2;
-    while (model.getNode(id)) id = `${base}-${suffix++}`;
-    return id;
+  function applySceneAdditions(additions) {
+    if (!additions.length) return 0;
+    flushPendingDraftState();
+    const previousConfiguration = model.toConfiguration();
+    if (historyIndex < 0) observeHistory(previousConfiguration);
+    try {
+      for (const scene of additions) {
+        if (!model.addScene(scene)) throw new Error(`\u062A\u0639\u0630\u0651\u0631 \u0625\u0646\u0634\u0627\u0621 \u0627\u0644\u0645\u0634\u0647\u062F ${scene.id}`);
+      }
+    } catch (error) {
+      model.replaceConfiguration(previousConfiguration);
+      persistFilmstripSettings(model.nodes, { filmstrip: model.getFilmstripSettings() });
+      tour.setNodes(viewerSafeNodes(model), currentNodeId() || model.nodes[0]?.id);
+      sceneFilmstrip.update({ immediate: true });
+      render();
+      renderImageManager();
+      throw error;
+    }
+    tour.setNodes(viewerSafeNodes(model), tour.getCurrentNode()?.id || model.nodes[0]?.id);
+    persistFilmstripSettings(model.nodes, { filmstrip: model.getFilmstripSettings() });
+    sceneFilmstrip.update({ immediate: true });
+    forcedHistoryKey = "scene-additions";
+    render();
+    renderImageManager();
+    updateDraftState();
+    return additions.length;
   }
   els.imageSearch.addEventListener("input", renderImageManager);
   els.imageFilter.addEventListener("change", renderImageManager);
@@ -6238,30 +6525,86 @@ ${details}`);
     updateImageSummary();
   });
   els.imageAddScenes.addEventListener("click", () => {
-    const additions = managedImages.filter((image) => selectedImages.has(image.url) && image.valid && image.hasThumbnail);
-    if (!additions.length) {
-      setImageStatus("\u0627\u062E\u062A\u0631 \u0635\u0648\u0631\u0629 \u0635\u0627\u0644\u062D\u0629 \u0648\u0627\u062D\u062F\u0629 \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644.", "error");
-      return;
-    }
-    for (const image of additions) {
+    const used = new Set(model.nodes.map((scene) => scene.panorama));
+    const taken = new Set(model.listNodeIds());
+    const selected = managedImages.filter((image) => selectedImages.has(image.url) && image.valid && image.hasThumbnail && !used.has(image.url));
+    const additions = selected.map((image) => {
       const nameInput = els.imageManager.querySelector(`[data-image-name="${CSS.escape(image.url)}"]`);
-      model.addScene({
-        id: uniqueSceneId(image.name),
+      return buildSceneObject({
+        id: allocateSceneId(image.name, taken),
         name: nameInput?.value.trim() || pathName(image.name),
         panorama: image.url,
         thumbnail: image.thumbnail,
-        initialView: { yaw: "0deg", pitch: "0deg", zoom: 50 },
-        viewSettings: cloneTourConfiguration(DEFAULT_SCENE_SETTINGS),
-        links: []
+        sceneSettings: DEFAULT_SCENE_SETTINGS,
+        cloneSettings: cloneTourConfiguration
       });
-      selectedImages.delete(image.url);
+    });
+    if (!additions.length) {
+      setImageStatus("\u0627\u062E\u062A\u0631 \u0635\u0648\u0631\u0629 \u0635\u0627\u0644\u062D\u0629 \u063A\u064A\u0631 \u0645\u0633\u062A\u062E\u062F\u0645\u0629 \u0648\u0627\u062D\u062F\u0629 \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644.", "error");
+      return;
     }
-    tour.setNodes(viewerSafeNodes(model), tour.getCurrentNode()?.id || model.nodes[0]?.id);
-    persistFilmstripSettings(model.nodes, { filmstrip: model.getFilmstripSettings() });
-    sceneFilmstrip.update({ immediate: true });
-    render();
-    renderImageManager();
-    setImageStatus(`\u0623\u064F\u0636\u064A\u0641 ${additions.length} \u0645\u0634\u0647\u062F \u0625\u0644\u0649 \u0627\u0644\u0645\u0633\u0648\u062F\u0629. \u0644\u0645 \u064A\u064F\u0646\u0634\u0631 \u0628\u0639\u062F.`, "success");
+    try {
+      const added = applySceneAdditions(additions);
+      for (const image of selected) selectedImages.delete(image.url);
+      setImageStatus(`\u0623\u064F\u0636\u064A\u0641 ${added} \u0645\u0634\u0647\u062F \u0625\u0644\u0649 \u0627\u0644\u0645\u0633\u0648\u062F\u0629. \u0644\u0645 \u064A\u064F\u0646\u0634\u0631 \u0628\u0639\u062F.`, "success");
+    } catch (error) {
+      setImageStatus(`\u062A\u0639\u0630\u0651\u0631\u062A \u0625\u0636\u0627\u0641\u0629 \u0627\u0644\u0645\u0634\u0627\u0647\u062F: ${error.message}`, "error");
+    }
+  });
+  function confirmBulkAddUnused(count) {
+    return new Promise((resolve) => {
+      openDialog({
+        title: "\u0625\u0636\u0627\u0641\u0629 \u0643\u0644 \u0627\u0644\u0635\u0648\u0631 \u063A\u064A\u0631 \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645\u0629 \u0643\u0645\u0634\u0627\u0647\u062F",
+        message: `\u0633\u064A\u062A\u0645 \u062A\u062D\u0648\u064A\u0644 ${count} \u0635\u0648\u0631 \u063A\u064A\u0631 \u0645\u0633\u062A\u062E\u062F\u0645\u0629 \u0625\u0644\u0649 \u0645\u0634\u0627\u0647\u062F \u062C\u062F\u064A\u062F\u0629. \u0647\u0644 \u062A\u0631\u064A\u062F \u0627\u0644\u0645\u062A\u0627\u0628\u0639\u0629\u061F`,
+        cancelLabel: "\u0625\u0644\u063A\u0627\u0621",
+        confirmLabel: "\u0625\u0636\u0627\u0641\u0629 \u0627\u0644\u0645\u0634\u0627\u0647\u062F",
+        onCancel: () => resolve(false),
+        onConfirm: () => {
+          closeDialog();
+          resolve(true);
+        }
+      });
+    });
+  }
+  els.imageAddAllUnused.addEventListener("click", async () => {
+    if (bulkAddInProgress) return;
+    if (!localPublishingAvailable) {
+      setImageStatus("\u0625\u062F\u0627\u0631\u0629 \u0627\u0644\u0635\u0648\u0631 \u0645\u0639\u0637\u0651\u0644\u0629 \u0641\u064A \u0627\u0644\u0645\u0648\u0642\u0639 \u0627\u0644\u0645\u0646\u0634\u0648\u0631.", "error");
+      return;
+    }
+    if (addableUnusedCount() === 0) {
+      updateBulkUnusedButton();
+      setImageStatus("\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0648\u0631 \u063A\u064A\u0631 \u0645\u0633\u062A\u062E\u062F\u0645\u0629.", "");
+      note("\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0648\u0631 \u063A\u064A\u0631 \u0645\u0633\u062A\u062E\u062F\u0645\u0629.");
+      return;
+    }
+    const confirmed = await confirmBulkAddUnused(addableUnusedCount());
+    if (!confirmed || bulkAddInProgress) return;
+    bulkAddInProgress = true;
+    updateBulkUnusedButton();
+    try {
+      const additions = buildUnusedSceneAdditions({
+        images: managedImages,
+        usedPanoramaUrls: model.nodes.map((scene) => scene.panorama),
+        existingSceneIds: model.listNodeIds(),
+        sceneSettings: DEFAULT_SCENE_SETTINGS,
+        cloneSettings: cloneTourConfiguration
+      });
+      if (!additions.length) {
+        setImageStatus("\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0648\u0631 \u063A\u064A\u0631 \u0645\u0633\u062A\u062E\u062F\u0645\u0629.", "");
+        note("\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0648\u0631 \u063A\u064A\u0631 \u0645\u0633\u062A\u062E\u062F\u0645\u0629.");
+        return;
+      }
+      const added = applySceneAdditions(additions);
+      for (const scene of additions) selectedImages.delete(scene.panorama);
+      setImageStatus(`\u062A\u0645\u062A \u0625\u0636\u0627\u0641\u0629 ${added} \u0645\u0634\u0627\u0647\u062F \u0628\u0646\u062C\u0627\u062D.`, "success");
+      note(`\u062A\u0645\u062A \u0625\u0636\u0627\u0641\u0629 ${added} \u0645\u0634\u0627\u0647\u062F \u0628\u0646\u062C\u0627\u062D.`);
+    } catch (error) {
+      setImageStatus(`\u062A\u0639\u0630\u0651\u0631\u062A \u0625\u0636\u0627\u0641\u0629 \u0627\u0644\u0645\u0634\u0627\u0647\u062F\u061B \u0644\u0645 \u062A\u062A\u063A\u064A\u0651\u0631 \u0627\u0644\u0645\u0633\u0648\u062F\u0629: ${error.message}`, "error");
+    } finally {
+      bulkAddInProgress = false;
+      updateBulkUnusedButton();
+    }
   });
   els.imageManager.addEventListener("click", async (event) => {
     const processUrl = event.target.dataset.imageProcess;
@@ -6888,7 +7231,9 @@ async function initArrowEditor({
   publishedConfig
 }) {
   loadStyles();
-  const canonicalDraft = await loadServerDraftConfiguration() || loadDraftConfiguration();
+  const serverDraft = await loadServerDraftConfiguration();
+  const canonicalDraft = serverDraft || loadDraftConfiguration();
+  const draftSource = serverDraft ? "server" : canonicalDraft ? "browser" : "none";
   if (canonicalDraft) {
     applyDraftConfiguration(canonicalDraft, nodes, tourSettings);
   } else {
@@ -6912,7 +7257,8 @@ async function initArrowEditor({
     nav,
     nadirCover,
     sceneFilmstrip,
-    publishedConfig
+    publishedConfig,
+    draftSource
   });
   nadirCover.update();
   sceneFilmstrip.update({ immediate: true });

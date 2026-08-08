@@ -1967,3 +1967,39 @@ body.ae-workspace-open { overflow: hidden; }
   .ae-workspace-toolbar input[type="search"] { flex-basis: 100%; }
   .ae-image-library { grid-template-columns: 1fr; }
 }
+
+/* نافذة التأكيد العربية المدمجة (إضافة جماعية · حفظ ثم تحديث). */
+.ae-dialog-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(6, 8, 11, 0.82);
+  backdrop-filter: blur(4px);
+  direction: rtl;
+}
+.ae-dialog-layer[hidden] { display: none; }
+body.ae-dialog-open { overflow: hidden; }
+.ae-dialog {
+  width: min(460px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 14px;
+  background: #171b21;
+  color: #f4f7f8;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+}
+.ae-dialog h2 { margin: 0; font-size: 17px; }
+.ae-dialog p { margin: 0; color: #cdd6dd; font-size: 14px; line-height: 1.6; }
+.ae-dialog .ae-dialog-error { color: #ff9aa0; font-weight: 600; }
+.ae-dialog-actions { justify-content: flex-start; margin-top: 4px; }
+
+@media (max-width: 720px) {
+  .ae-dialog-layer { padding: 12px; }
+  .ae-dialog { width: calc(100vw - 24px); }
+}

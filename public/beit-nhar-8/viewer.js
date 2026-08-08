@@ -36604,7 +36604,7 @@ tour.addEventListener("node-changed", () => {
   }
 });
 if (new URLSearchParams(location.search).get("edit") === "1") {
-  import("./chunks/arrow-editor-BLSE4EYQ.js").then(({ initArrowEditor }) => {
+  import("./chunks/arrow-editor-LEENSVAP.js").then(({ initArrowEditor }) => {
     initArrowEditor({
       viewer,
       tour,

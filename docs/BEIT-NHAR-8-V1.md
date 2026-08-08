@@ -4,7 +4,7 @@
 
 | Item | Value |
 |---|---|
-| Last updated | 2026-07-23 |
+| Last updated | 2026-07-27 |
 | Repository branch | `feat/beit-nhar-7-psv` |
 | Git commit | `d15a61387413d6bf9f9a8d53ac13286a900b4444` |
 | Described state | The committed base plus the uncommitted working tree present on 2026-07-23 |
@@ -385,6 +385,22 @@ Example:
 - Image-library states include used, unused, broken, and missing.
 - Scene changes persist through the canonical draft and history where applicable.
 
+### Bulk scene creation from unused images
+
+The «الصور والملفات» section provides an «إضافة كل الصور غير المستخدمة كمشاهد» action that converts every currently unused library image into a new scene in one operation. "Addable unused" means an image whose path is not the panorama of any existing scene and that is valid with a generated thumbnail — the same condition that enables a single image's manual add checkbox. The button label shows the live count, e.g. `إضافة كل الصور غير المستخدمة كمشاهد (6)`.
+
+Behavior:
+
+- The set of unused images is recalculated immediately before the confirmation dialog and again immediately before applying, so images that became used in between are skipped and never duplicated.
+- Existing scenes and their order are unchanged; the new scenes are appended after them, preserving the image-library order of the unused images, and are appended to filmstrip order.
+- Each new scene uses the same default structure as a manual add: a derived unique scene ID (`allocateSceneId`, unique across existing scenes and within the batch), `initialView { yaw: "0deg", pitch: "0deg", zoom: 50 }`, a fresh copy of the default `viewSettings`, and no links. Original image filenames and paths are never renamed or modified, and no hotspots are created.
+- A confirmation dialog `سيتم تحويل {count} صور غير مستخدمة إلى مشاهد جديدة. هل تريد المتابعة؟` offers «إلغاء» (changes nothing) and «إضافة المشاهد». On success it reports `تمت إضافة {count} مشاهد بنجاح.`.
+- With no addable unused images the button is disabled and titled `لا توجد صور غير مستخدمة.`.
+- The action is guarded against double-activation while running, and is atomic: on any failure the previous configuration is restored, leaving no partial state.
+- After applying, all image counts (إجمالي/مستخدمة/غير مستخدمة/تالفة/مفقودة), destination lists, scene ordering, numbering, and validation refresh, and the batch is saved through the existing draft pipeline (`updateDraftState`) — it does not claim success before the state is persisted.
+
+The same shared apply path is used by the existing «إضافة المحدد كمشاهد» (add selected) action, so both now record a single Undo entry and save the draft (previously the selected-add path did neither).
+
 Known restrictions:
 
 - Scene IDs and image paths are confined to Beit Nhar 8-safe formats.
@@ -426,6 +442,7 @@ Browser evidence from the latest audit:
 - Forced action keys prevent inappropriate coalescing for discrete operations.
 - Pointer movement does not call the commit path; a completed position action should create one history entry.
 - Restoration resolves selection by stable hotspot ID when possible and falls back to index.
+- Bulk scene additions (both «إضافة المحدد كمشاهد» and «إضافة كل الصور غير المستخدمة كمشاهد») commit as one non-groupable scene-structure entry: a single Undo removes the whole batch, and a single Redo restores it with the same order, IDs, and data. They do not create one entry per image.
 - Undo/Redo restores scene/view/selection and persists the restored draft.
 - Reload starts a fresh in-memory history; history itself is not persisted.
 - Whole-draft recovery/import/restore flows should replace configuration deliberately rather than replaying hundreds of hotspot history entries.
@@ -469,8 +486,29 @@ Save behavior:
 - Server POST delay after queued draft: 300ms.
 - Server responses are sequence-checked so stale completions cannot claim the newest draft.
 - Retry is available after a failed server save; returning online also retries.
-- `beforeunload` warns only when neither local nor server durability has succeeded.
 - Validation never blocks draft saving.
+
+### Unsaved-changes protection
+
+A single save-revision tracker is the authority for unsaved state. It holds the serialized string of the latest draft the server confirmed while that revision was still the newest, and exposes the editor's dirty signal as `isEditorDirty() = current in-memory configuration ≠ latest server-confirmed revision`.
+
+- The tracker's saved baseline is seeded at startup from the loaded configuration only when it came from the server (or when no editor server is available), so an unedited editor is clean and does not warn. A browser-local-only fallback while a server is reachable stays dirty until the server confirms.
+- The saved revision is updated only by a save whose sequence is still the newest when its success arrives. An older (stale) success for a superseded revision is ignored, so newer unsaved changes are not cleared. A failed save never updates it. Saving-in-progress therefore counts as dirty because the newest revision is not yet confirmed.
+- Undo/Redo change the in-memory configuration, so returning through Undo to exactly the last server-confirmed state clears dirty, and Redo away from it makes it dirty again.
+- **`beforeunload`** shows the browser's standard warning whenever `isEditorDirty()` is true — i.e. whenever there are unsaved changes, a save is in progress, or the last save failed — and stays silent once the latest revision is confirmed saved. The native warning text is intentionally not customized because modern browsers ignore custom text. A native refresh, tab close, or external navigation therefore cannot present custom Arabic buttons; only editor-controlled reloads can (below).
+
+### Editor-controlled refresh
+
+The «تحديث الصفحة» action reloads immediately when the editor is clean. When dirty it opens a custom Arabic dialog instead of reloading:
+
+```text
+Title:   توجد تغييرات غير محفوظة
+Message: لديك تغييرات لم يكتمل حفظها. تحديث الصفحة الآن قد يؤدي إلى فقدانها.
+Actions: البقاء وعدم التحديث · حفظ التغييرات ثم التحديث
+```
+
+- «البقاء وعدم التحديث» closes the dialog and does not reload.
+- «حفظ التغييرات ثم التحديث» flushes any pending debounced change, saves the latest revision, and reloads only after that exact revision is confirmed saved. Its buttons disable while saving. If saving fails — or an older request succeeded while a newer revision is still unsaved — it does not reload and shows `تعذّر حفظ التغييرات. لم يتم تحديث الصفحة لحماية عملك.`.
 
 Current Arabic states include:
 
@@ -866,6 +904,8 @@ rollback. No R2 upload or public deployment occurred during this work.
 - Wide workspaces: relationship map and image manager, with Escape/focus trapping.
 - The selected-hotspot summary tracks ID, source, target, position, and appearance.
 - Image and destination browsers provide search/filter/list/card controls.
+- The «الصور والملفات» section includes an «إضافة كل الصور غير المستخدمة كمشاهد» action (see §9), and the publish box includes a «تحديث الصفحة» editor-controlled refresh (see §12).
+- A compact, reusable RTL confirmation dialog (focus-trapped, Escape cancels) backs the bulk-add confirmation and the save-before-refresh dialog; it is used instead of native `confirm()` where custom Arabic button labels or a saving state are required.
 - Danger buttons use dedicated danger styling; generic buttons retain generic styling.
 
 Desktop/laptop editor behavior is v1 scope. Tablet/mobile editor layouts are deferred.
@@ -951,7 +991,7 @@ Current gaps:
 - Full destination/appearance/duplicate/delete/targetView history matrix.
 - Simulated server failure, local-only save, retry, and invalid-draft POST matrix.
 - Snapshot fallback and corrupt-local recovery browser verification.
-- `beforeunload` behavior verification.
+- Unsaved-changes protection is implemented (see §12): `beforeunload` warns whenever the in-memory configuration differs from the latest server-confirmed revision — including while saving and after a failed save — and the editor-controlled «تحديث الصفحة» uses the custom save-before-refresh dialog. Native refresh/close/navigation falls back to the browser's standard warning and cannot show custom Arabic buttons. The pure save-revision tracker (`createSaveRevisionTracker`) and the bulk-add helpers are unit-tested (`test/beit-nhar-8-editor-actions.test.js`); the save-and-refresh `location.reload()` reload-once and failure paths still warrant a real-browser pass.
 - Downloaded JSON backup content verification.
 - JSON backup import is implemented (raw and wrapped detection, safe preview, atomic restore).
 - Relationship-map repeated open/close, focus, resize, and invalidation stress.
